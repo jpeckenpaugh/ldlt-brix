@@ -265,6 +265,8 @@ async function bootVm(existingVm, w, h, name) {
   return vm;
 }
 
+const chessMatchSeq = new Map();
+
 function relayMoves(sourceVm) {
   if (!sourceVm?.exports || !sourceVm.mpMatchId) return;
   if (sourceVm.mpGame === 'checkers' && sourceVm.exports.app_checkers_tx_pending) {
@@ -301,7 +303,10 @@ function relayMoves(sourceVm) {
       const seat = ((word >>> 8) & 0xff) || sourceVm.mpSeat || 1;
       const from = (word >>> 16) & 0xff;
       const to = (word >>> 24) & 0xff;
-      const seq = sourceVm.exports.app_chess_seq ? (sourceVm.exports.app_chess_seq() >>> 0) : 1;
+      const seq = sourceVm.exports.app_chess_seq
+        ? (sourceVm.exports.app_chess_seq() >>> 0)
+        : ((chessMatchSeq.get(sourceVm.mpMatchId) || 0) + 1);
+      chessMatchSeq.set(sourceVm.mpMatchId, seq);
       for (const peer of vms) {
         if (peer !== sourceVm && peer.mpMatchId === sourceVm.mpMatchId && peer.exports?.app_chess_apply_rx) {
           peer.exports.app_chess_apply_rx(seq, seat, action, from, to, promo);
