@@ -276,8 +276,7 @@ impl ChessApp {
         self.state.legal_moves(&mut moves);
 
         let mut matched: Option<ChessMove> = None;
-        for i in 0..moves.count {
-            let m = moves.moves[i];
+        for &m in &moves.moves[..moves.count] {
             if m.from == from && m.to == to && m.promo == promo {
                 matched = Some(m);
                 break;
@@ -342,8 +341,7 @@ impl ChessApp {
         // If a piece was selected and sq is a legal target:
         if let Some(sel) = self.selected_sq {
             let mut found_move: Option<ChessMove> = None;
-            for i in 0..legal.count {
-                let m = legal.moves[i];
+            for &m in &legal.moves[..legal.count] {
                 if m.from == sel && m.to == sq {
                     // Default promotion to Queen for tap interface
                     if m.promo == 0 || m.promo == PIECE_QUEEN {

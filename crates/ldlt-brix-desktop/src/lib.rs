@@ -1184,6 +1184,51 @@ pub extern "C" fn app_checkers_is_vs_ai() -> i32 {
     }
 }
 
+#[no_mangle]
+pub extern "C" fn app_checkers_begin() -> i32 {
+    let ready = unsafe {
+        let wm = &mut *GUEST.wm.get();
+        wm.checkers.init_default();
+        wm.checkers.mode = checkers::CheckersMode::PassAndPlay;
+        wm.checkers.local_seat = 0;
+        wm.active_app = AppSlot::Checkers;
+        wm.focus = wm::Focus::Client;
+        wm.ready
+    };
+    if ready {
+        with_state(|wm, fb, st, txt, ctx| {
+            wm_render(wm, fb, st, txt, ctx);
+        });
+    }
+    0
+}
+
+#[no_mangle]
+pub extern "C" fn app_checkers_move(from_row: i32, from_col: i32, to_row: i32, to_col: i32) -> i32 {
+    let (ok, ready) = unsafe {
+        let wm = &mut *GUEST.wm.get();
+        let ok = wm
+            .checkers
+            .apply_coord_move(from_row, from_col, to_row, to_col);
+        (ok, wm.ready)
+    };
+    if ok {
+        if ready {
+            with_state(|wm, fb, st, txt, ctx| {
+                wm_render(wm, fb, st, txt, ctx);
+            });
+        }
+        0
+    } else {
+        -1
+    }
+}
+
+#[no_mangle]
+pub extern "C" fn app_checkers_state_digest() -> u64 {
+    unsafe { (*GUEST.wm.get()).checkers.logical_digest() }
+}
+
 // --- Chess AI & 2-Player Match Broker Host Mailbox ABI ---
 
 #[no_mangle]

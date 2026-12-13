@@ -455,8 +455,8 @@ impl FilesApp {
                 continue;
             };
             let mut duplicate = false;
-            for j in 0..i {
-                if let Some((prev_owner, prev_repo)) = self.entries[j].gh_repo() {
+            for prev in &self.entries[..i] {
+                if let Some((prev_owner, prev_repo)) = prev.gh_repo() {
                     if prev_owner == owner && prev_repo == repo {
                         duplicate = true;
                         break;
@@ -477,8 +477,8 @@ impl FilesApp {
                 continue;
             };
             let mut duplicate = false;
-            for j in 0..i {
-                if let Some((prev_owner, prev_repo)) = self.entries[j].gh_repo() {
+            for prev in &self.entries[..i] {
+                if let Some((prev_owner, prev_repo)) = prev.gh_repo() {
                     if prev_owner == owner && prev_repo == repo {
                         duplicate = true;
                         break;
@@ -541,8 +541,8 @@ impl FilesApp {
                 continue;
             };
             let mut duplicate = false;
-            for j in 0..i {
-                if self.entries[j].web_site() == Some(site) {
+            for prev in &self.entries[..i] {
+                if prev.web_site() == Some(site) {
                     duplicate = true;
                     break;
                 }
@@ -558,8 +558,8 @@ impl FilesApp {
                     continue;
                 }
                 let mut duplicate = false;
-                for i in 0..self.count {
-                    if self.entries[i].web_site() == Some(s) {
+                for entry in &self.entries[..self.count] {
+                    if entry.web_site() == Some(s) {
                         duplicate = true;
                         break;
                     }
@@ -579,8 +579,8 @@ impl FilesApp {
                 continue;
             };
             let mut duplicate = false;
-            for j in 0..i {
-                if self.entries[j].web_site() == Some(site) {
+            for prev in &self.entries[..i] {
+                if prev.web_site() == Some(site) {
                     duplicate = true;
                     break;
                 }
@@ -600,8 +600,8 @@ impl FilesApp {
                     continue;
                 }
                 let mut duplicate = false;
-                for i in 0..self.count {
-                    if self.entries[i].web_site() == Some(s) {
+                for entry in &self.entries[..self.count] {
+                    if entry.web_site() == Some(s) {
                         duplicate = true;
                         break;
                     }
@@ -843,8 +843,8 @@ impl FilesApp {
 
     pub fn folder_file_count(&self, folder: FolderLevel) -> usize {
         let mut n = 0;
-        for i in 0..self.count {
-            if self.entry_in_folder(&self.entries[i], folder) {
+        for entry in &self.entries[..self.count] {
+            if self.entry_in_folder(entry, folder) {
                 n += 1;
             }
         }
@@ -875,10 +875,10 @@ impl FilesApp {
 
     pub fn summary_entry_at(&self, folder: FolderLevel, ord: usize) -> Option<&MountEntry> {
         let mut seen = 0;
-        for i in 0..self.count {
-            if self.entry_in_folder(&self.entries[i], folder) {
+        for entry in &self.entries[..self.count] {
+            if self.entry_in_folder(entry, folder) {
                 if seen == ord {
-                    return Some(&self.entries[i]);
+                    return Some(entry);
                 }
                 seen += 1;
             }

@@ -361,6 +361,56 @@ impl CheckersApp {
         false
     }
 
+    /// Execute a logical move by `(from_row, from_col) -> (to_row, to_col)`.
+    /// Returns `true` if the coordinates are valid dark squares and the hop is legal.
+    pub fn apply_coord_move(
+        &mut self,
+        from_row: i32,
+        from_col: i32,
+        to_row: i32,
+        to_col: i32,
+    ) -> bool {
+        if !self.can_local_human_move() {
+            return false;
+        }
+        if !(0..8).contains(&from_row)
+            || !(0..8).contains(&from_col)
+            || !(0..8).contains(&to_row)
+            || !(0..8).contains(&to_col)
+        {
+            return false;
+        }
+        let Some(from) = coord_to_index(from_row, from_col) else {
+            return false;
+        };
+        let Some(to) = coord_to_index(to_row, to_col) else {
+            return false;
+        };
+        self.execute_human_hop(from, to)
+    }
+
+    /// Compute a pure logical 64-bit FNV-1a digest over board pieces/kings, active turn, and game status.
+    pub fn logical_digest(&self) -> u64 {
+        const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+        const FNV_PRIME: u64 = 0x0000_0100_0000_01b3;
+        let mut h = FNV_OFFSET;
+        for &cell in &self.state.board {
+            h ^= (cell as u8) as u64;
+            h = h.wrapping_mul(FNV_PRIME);
+        }
+        h ^= (self.state.turn as u8) as u64;
+        h = h.wrapping_mul(FNV_PRIME);
+        h ^= (self.state.winner as u8) as u64;
+        h = h.wrapping_mul(FNV_PRIME);
+        let cont = match self.state.must_continue_from {
+            Some(sq) => sq.wrapping_add(1),
+            None => 0,
+        };
+        h ^= cont as u64;
+        h = h.wrapping_mul(FNV_PRIME);
+        h
+    }
+
     fn execute_human_hop(&mut self, from: u8, to: u8) -> bool {
         let was_continuing = self.state.must_continue_from.is_some();
         let active_seat = self.active_turn_seat();
