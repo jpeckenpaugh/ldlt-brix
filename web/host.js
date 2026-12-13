@@ -223,7 +223,7 @@ function resolveVm(targetVm, forBoot = false) {
   return vms.find((v) => v.name.toLowerCase() === t) || (forBoot ? null : vms[0] || null);
 }
 
-async function bootVm(existingVm, w, h) {
+async function bootVm(existingVm, w, h, name) {
   let vm = existingVm;
   if (!vm) {
     const idx = vms.length;
@@ -234,7 +234,7 @@ async function bootVm(existingVm, w, h) {
     }
     vm = {
       id: idx + 1,
-      name: `vm-0${idx + 1}`,
+      name: name || `vm-0${idx + 1}`,
       canvas,
       ctx: canvas.getContext('2d', { alpha: false }),
       imageData: null,
@@ -248,8 +248,11 @@ async function bootVm(existingVm, w, h) {
     };
     vms.push(vm);
     attachVmInput(vm);
-  } else if (vm.exports?.app_destroy) {
-    vm.exports.app_destroy();
+  } else {
+    if (name) vm.name = name;
+    if (vm.exports?.app_destroy) {
+      vm.exports.app_destroy();
+    }
   }
 
   vm.exports = await instantiateWasm();
@@ -287,6 +290,21 @@ function relayMoves(sourceVm) {
       for (const peer of vms) {
         if (peer !== sourceVm && peer.mpMatchId === sourceVm.mpMatchId && peer.exports?.app_mines_apply_rx) {
           peer.exports.app_mines_apply_rx(seq, seat, action, cell, seed, maxStrikes);
+        }
+      }
+    }
+  } else if (sourceVm.mpGame === 'chess' && sourceVm.exports.app_chess_tx_pending && sourceVm.exports.app_chess_take_tx) {
+    while (sourceVm.exports.app_chess_tx_pending() > 0) {
+      const word = sourceVm.exports.app_chess_take_tx() >>> 0;
+      const action = word & 0x0f;
+      const promo = (word >>> 4) & 0x07;
+      const seat = ((word >>> 8) & 0xff) || sourceVm.mpSeat || 1;
+      const from = (word >>> 16) & 0xff;
+      const to = (word >>> 24) & 0xff;
+      const seq = sourceVm.exports.app_chess_seq ? (sourceVm.exports.app_chess_seq() >>> 0) : 1;
+      for (const peer of vms) {
+        if (peer !== sourceVm && peer.mpMatchId === sourceVm.mpMatchId && peer.exports?.app_chess_apply_rx) {
+          peer.exports.app_chess_apply_rx(seq, seat, action, from, to, promo);
         }
       }
     }
@@ -339,9 +357,14 @@ async function executeStep(s) {
   if (!s) return;
   const vm = resolveVm(s.targetVm, s.action === 'boot');
   if (s.action === 'boot') {
-    const w = s.opts?.width ?? vm?.width ?? 800;
-    const h = s.opts?.height ?? vm?.height ?? 600;
-    await bootVm(vm, w, h);
+    const name = s.opts?.name || s.targetVm;
+    let target = vm;
+    if (!target && vms.length === 1 && vms[0].name === 'vm-01' && name) {
+      target = vms[0];
+    }
+    const w = s.opts?.width ?? target?.width ?? 800;
+    const h = s.opts?.height ?? target?.height ?? 600;
+    await bootVm(target, w, h, name);
     return;
   }
   if (s.action === 'setSplitView') {
