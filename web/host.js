@@ -1,5 +1,5 @@
-const WIDTH = 800;
-const HEIGHT = 600;
+let width = 800;
+let height = 600;
 const WASM_URL = '/ldlt_brix_web.wasm';
 
 const KEY_CODES = {
@@ -19,18 +19,20 @@ const KEY_CODES = {
 
 const MODS = { Shift: 1, Ctrl: 2, Alt: 4, Meta: 8 };
 
-// Home drawer icon centers at 800x600 (top-left Home button + drawer/dock)
+// Home drawer icon centers (top-left Home button + vertical dock slots)
 const HOME_BUTTON = [22, 16];
 const DRAWER_APPS = {
-  system: [76, 232],
-  mines: [152, 232],
+  system: [76, 78],
+  calc: [76, 160],
+  files: [76, 242],
+  mines: [76, 324],
   checkers: [76, 406],
-  chess: [352, 232],
+  chess: [76, 488],
 };
 
 const canvas = document.getElementById('screen');
 const ctx = canvas.getContext('2d', { alpha: false });
-const imageData = ctx.createImageData(WIDTH, HEIGHT);
+let imageData = ctx.createImageData(width, height);
 
 const scenarioEl = document.getElementById('scenario');
 const btnBoot = document.getElementById('btn-boot');
@@ -39,16 +41,43 @@ const btnPlay = document.getElementById('btn-play');
 const statTicks = document.getElementById('stat-ticks');
 const statFrames = document.getElementById('stat-frames');
 const statDigest = document.getElementById('stat-digest');
+const statAsserts = document.getElementById('stat-asserts');
 
 let exports = null;
 let ticks = 0;
 let frames = 0;
+let assertPassed = 0;
+let assertFailed = 0;
 let playing = false;
 let playTimer = null;
 let missionsManifest = [];
 const missionCache = new Map();
 let scenarioSteps = [];
 let stepIdx = 0;
+
+function resizeCanvas(w, h) {
+  width = w;
+  height = h;
+  canvas.width = w;
+  canvas.height = h;
+  canvas.style.width = `${w}px`;
+  canvas.style.aspectRatio = `${w} / ${h}`;
+  imageData = ctx.createImageData(w, h);
+}
+
+function updateAssertStatus() {
+  if (!statAsserts) return;
+  const total = assertPassed + assertFailed;
+  if (total === 0) {
+    statAsserts.textContent = '—';
+    statAsserts.style.color = '';
+    return;
+  }
+  statAsserts.textContent = assertFailed === 0
+    ? `${assertPassed}/${total} PASS`
+    : `${assertPassed} pass, ${assertFailed} FAIL`;
+  statAsserts.style.color = assertFailed === 0 ? '#4ade80' : '#f87171';
+}
 
 function updateTelemetry() {
   statTicks.textContent = String(ticks);
@@ -64,7 +93,7 @@ function updateTelemetry() {
 function blit() {
   if (!exports) return;
   const ptr = exports.app_fb_ptr ? exports.app_fb_ptr() : exports.app_framebuffer();
-  const len = exports.app_fb_len ? exports.app_fb_len() : WIDTH * HEIGHT * 4;
+  const len = exports.app_fb_len ? exports.app_fb_len() : width * height * 4;
   const mem = new Uint8Array(exports.memory.buffer, ptr, len);
   imageData.data.set(mem);
   ctx.putImageData(imageData, 0, 0);
@@ -136,13 +165,19 @@ async function boot() {
   stopPlay();
   ticks = 0;
   frames = 0;
+  assertPassed = 0;
+  assertFailed = 0;
   stepIdx = 0;
+  updateAssertStatus();
   await loadManifest();
   if (exports?.app_destroy) exports.app_destroy();
   exports = await instantiateWasm();
-  if (!exports.app_init(WIDTH, HEIGHT)) {
-    throw new Error('app_init(800, 600) failed');
+  if (!exports.app_init(width, height)) {
+    throw new Error(`app_init(${width}, ${height}) failed`);
   }
+  const actualW = exports.app_width ? exports.app_width() : width;
+  const actualH = exports.app_height ? exports.app_height() : height;
+  resizeCanvas(actualW, actualH);
   await loadScenario(scenarioEl.value);
   renderAndBlit();
 }
@@ -169,9 +204,46 @@ function executeStep(s) {
         else if (exports.app_key) exports.app_key(s.code);
       }
       break;
-    case 'boot':
+    case 'boot': {
+      const w = s.opts?.width ?? width;
+      const h = s.opts?.height ?? height;
+      if (exports.app_destroy) exports.app_destroy();
+      if (!exports.app_init(w, h)) {
+        throw new Error(`app_init(${w}, ${h}) failed`);
+      }
+      const actualW = exports.app_width ? exports.app_width() : w;
+      const actualH = exports.app_height ? exports.app_height() : h;
+      resizeCanvas(actualW, actualH);
+      break;
+    }
+    case 'assert': {
+      const type = s.assertType;
+      if (!type) break;
+      const isNot = type.endsWith('_not');
+      const fnName = isNot ? type.slice(0, -4) : type;
+      const fn = exports[fnName];
+      if (typeof fn !== 'function') {
+        assertFailed += 1;
+        console.error(`Assert failed (${s.desc ?? type}): missing export ${fnName}`);
+        updateAssertStatus();
+        stopPlay();
+        break;
+      }
+      const actual = fn();
+      const pass = isNot ? actual !== s.expected : actual === s.expected;
+      if (pass) {
+        assertPassed += 1;
+      } else {
+        assertFailed += 1;
+        console.error(
+          `Assert failed (${s.desc ?? type}): expected ${isNot ? 'not ' : ''}${s.expected}, got ${actual}`,
+        );
+        stopPlay();
+      }
+      updateAssertStatus();
+      break;
+    }
     case 'wait':
-    case 'assert':
     case 'assertState':
     case 'assertStatus':
     case 'assertTurn':
@@ -216,9 +288,9 @@ function togglePlay() {
 
 function canvasCoords(event) {
   const rect = canvas.getBoundingClientRect();
-  const x = Math.floor(((event.clientX - rect.left) / rect.width) * WIDTH);
-  const y = Math.floor(((event.clientY - rect.top) / rect.height) * HEIGHT);
-  return [Math.max(0, Math.min(WIDTH - 1, x)), Math.max(0, Math.min(HEIGHT - 1, y))];
+  const x = Math.floor(((event.clientX - rect.left) / rect.width) * width);
+  const y = Math.floor(((event.clientY - rect.top) / rect.height) * height);
+  return [Math.max(0, Math.min(width - 1, x)), Math.max(0, Math.min(height - 1, y))];
 }
 
 canvas.addEventListener('click', (event) => {
