@@ -1,0 +1,10 @@
+[package]
+name = "ldlt-brix-arm"
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+publish = false
+description = "Deterministic #![no_std] ARM instruction/cycle budget adapter for Lodolite Brix."
+
+[dependencies]
+ldlt-brix-core = { path = "../ldlt-brix-core" }
