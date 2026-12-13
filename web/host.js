@@ -19,11 +19,11 @@ const KEY_CODES = {
 
 const MODS = { Shift: 1, Ctrl: 2, Alt: 4, Meta: 8 };
 
-// Home drawer icon centers at 800x600 (top-left Home button + drawer grid)
-const HOME_BUTTON = [24, 16];
+// Home drawer icon centers at 800x600 (top-left Home button + drawer/dock)
+const HOME_BUTTON = [22, 16];
 const DRAWER_APPS = {
   mines: [152, 232],
-  checkers: [252, 232],
+  checkers: [76, 406],
   chess: [352, 232],
 };
 
