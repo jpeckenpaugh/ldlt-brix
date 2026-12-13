@@ -27,14 +27,20 @@ const DRAWER_APPS = {
   chess: [352, 232],
 };
 
-// Legal Checkers opening moves (Red selects & moves, interleaved with AI replies)
+// Legal Checkers opening moves in Pass & Play mode (800x600, TITLE_H=32, board=(24,100), cell=54)
+function boardSquareCoords(row, col) {
+  return [24 + col * 54 + 27, 100 + row * 54 + 27];
+}
+
 const CHECKERS_OPENING_MOVES = [
-  [177, 487], // Select Red piece at sq 20
-  [251, 413], // Move to sq 16
-  [325, 487], // Select Red piece at sq 22
-  [399, 413], // Move to sq 18
-  [473, 487], // Select Red piece at sq 24
-  [547, 413], // Move to sq 20
+  boardSquareCoords(5, 0), // Select Red piece at (5, 0) [sq 21]
+  boardSquareCoords(4, 1), // Move to (4, 1) [sq 17]
+  boardSquareCoords(2, 1), // Select Black piece at (2, 1) [sq 9]
+  boardSquareCoords(3, 0), // Move to (3, 0) [sq 13]
+  boardSquareCoords(5, 2), // Select Red piece at (5, 2) [sq 22]
+  boardSquareCoords(4, 3), // Move to (4, 3) [sq 18]
+  boardSquareCoords(2, 3), // Select Black piece at (2, 3) [sq 10]
+  boardSquareCoords(3, 2), // Move to (3, 2) [sq 14]
 ];
 
 const canvas = document.getElementById('screen');
