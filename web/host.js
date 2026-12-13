@@ -243,18 +243,98 @@ function executeStep(s) {
       updateAssertStatus();
       break;
     }
+    case 'seedMines': {
+      const seed = s.seed ?? 42;
+      const maxStrikes = s.maxStrikes ?? 1;
+      if (exports.app_mines_set_mp) {
+        const enabled = s.enabled ?? 0;
+        exports.app_mines_set_mp(enabled, 1, 1, seed, maxStrikes);
+      }
+      break;
+    }
+    case 'clickCell': {
+      const row = s.row;
+      const col = s.col;
+      if (typeof row !== 'number' || typeof col !== 'number') break;
+      let clickX = null;
+      let clickY = null;
+      if (exports.app_semantic_coord) {
+        const cellId = row * 8 + col;
+        const packed = exports.app_semantic_coord(4, cellId) >>> 0;
+        if (packed !== 0) {
+          clickX = packed >> 16;
+          clickY = packed & 0xFFFF;
+        }
+      }
+      if (clickX == null || clickY == null) {
+        const cell = 72;
+        const gap = 4;
+        const boardX = 134;
+        const boardY = 42;
+        const titleH = 32;
+        clickX = boardX + col * (cell + gap) + Math.floor(cell / 2);
+        clickY = titleH + boardY + row * (cell + gap) + Math.floor(cell / 2);
+      }
+      exports.app_click(clickX, clickY);
+      break;
+    }
+    case 'clickSquare': {
+      const sq = s.square;
+      let sqId = typeof s.id === 'number' ? s.id : null;
+      if (sqId == null && typeof sq === 'string') {
+        const file = sq.toLowerCase().charCodeAt(0) - 97;
+        const rank = parseInt(sq[1], 10) - 1;
+        if (file >= 0 && file < 8 && rank >= 0 && rank < 8) {
+          sqId = rank * 8 + file;
+        }
+      }
+      if (sqId == null) break;
+      let clickX = s.x;
+      let clickY = s.y;
+      if (exports.app_semantic_coord) {
+        const kind = s.game === 'checkers' ? 3 : 2;
+        const packed = exports.app_semantic_coord(kind, sqId) >>> 0;
+        if (packed !== 0) {
+          clickX = packed >> 16;
+          clickY = packed & 0xFFFF;
+        }
+      }
+      if (clickX != null && clickY != null) {
+        exports.app_click(clickX, clickY);
+      }
+      break;
+    }
+    case 'assertStatus': {
+      const expected = s.status;
+      let actual = 'UNKNOWN';
+      const sel = exports.app_selected ? exports.app_selected() : 0;
+      if (sel === 4) {
+        const fb = exports.app_fb_ptr ? exports.app_fb_ptr() : exports.app_framebuffer();
+        const mem = new Uint8Array(exports.memory.buffer);
+        const cell6Off = fb + (110 * width + 626) * 4;
+        const r = mem[cell6Off];
+        const g = mem[cell6Off + 1];
+        const b = mem[cell6Off + 2];
+        actual = (r > 200 && g > 150 && b > 150) ? 'EXPLODED' : 'PLAYING';
+      }
+      if (actual === expected) {
+        assertPassed += 1;
+      } else {
+        assertFailed += 1;
+        console.error(`AssertStatus failed (${s.desc ?? expected}): expected '${expected}', got '${actual}'`);
+        stopPlay();
+      }
+      updateAssertStatus();
+      break;
+    }
     case 'wait':
     case 'assertState':
-    case 'assertStatus':
     case 'assertTurn':
     case 'assertHash':
     case 'snapshot':
     case 'splitSnapshot':
-    case 'seedMines':
     case 'configureMatch':
     case 'setSplitView':
-    case 'clickCell':
-    case 'clickSquare':
     default:
       break;
   }
@@ -269,6 +349,9 @@ function step() {
   }
   if (exports.app_checkers_ai_pending?.() > 0) {
     exports.app_checkers_step_ai?.();
+  }
+  if (exports.app_chess_ai_pending?.() > 0) {
+    exports.app_chess_step_ai?.();
   }
 
   if (exports.app_tick) exports.app_tick();
