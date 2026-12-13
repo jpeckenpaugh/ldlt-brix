@@ -30,9 +30,8 @@ const DRAWER_APPS = {
   chess: [76, 488],
 };
 
-const canvas = document.getElementById('screen');
-const ctx = canvas.getContext('2d', { alpha: false });
-let imageData = ctx.createImageData(width, height);
+const mainEl = document.querySelector('main');
+const primaryCanvas = document.getElementById('screen');
 
 const scenarioEl = document.getElementById('scenario');
 const btnBoot = document.getElementById('btn-boot');
@@ -43,26 +42,27 @@ const statFrames = document.getElementById('stat-frames');
 const statDigest = document.getElementById('stat-digest');
 const statAsserts = document.getElementById('stat-asserts');
 
-let exports = null;
+const vms = [];
 let ticks = 0;
 let frames = 0;
 let assertPassed = 0;
 let assertFailed = 0;
 let playing = false;
 let playTimer = null;
+let stepping = false;
 let missionsManifest = [];
 const missionCache = new Map();
 let scenarioSteps = [];
 let stepIdx = 0;
 
-function resizeCanvas(w, h) {
-  width = w;
-  height = h;
-  canvas.width = w;
-  canvas.height = h;
-  canvas.style.width = `${w}px`;
-  canvas.style.aspectRatio = `${w} / ${h}`;
-  imageData = ctx.createImageData(w, h);
+function resizeVmCanvas(vm, w, h) {
+  vm.width = w;
+  vm.height = h;
+  vm.canvas.width = w;
+  vm.canvas.height = h;
+  vm.canvas.style.width = `${w}px`;
+  vm.canvas.style.aspectRatio = `${w} / ${h}`;
+  vm.imageData = vm.ctx.createImageData(w, h);
 }
 
 function updateAssertStatus() {
@@ -82,29 +82,32 @@ function updateAssertStatus() {
 function updateTelemetry() {
   statTicks.textContent = String(ticks);
   statFrames.textContent = String(frames);
-  if (exports?.app_state_digest) {
-    const digest = exports.app_state_digest();
+  const primary = vms[0];
+  if (primary?.exports?.app_state_digest) {
+    const digest = primary.exports.app_state_digest();
     statDigest.textContent = `0x${BigInt.asUintN(64, digest).toString(16).padStart(16, '0')}`;
   } else {
     statDigest.textContent = '—';
   }
 }
 
-function blit() {
-  if (!exports) return;
-  const ptr = exports.app_fb_ptr ? exports.app_fb_ptr() : exports.app_framebuffer();
-  const len = exports.app_fb_len ? exports.app_fb_len() : width * height * 4;
-  const mem = new Uint8Array(exports.memory.buffer, ptr, len);
-  imageData.data.set(mem);
-  ctx.putImageData(imageData, 0, 0);
+function blitVm(vm) {
+  if (!vm?.exports) return;
+  const ptr = vm.exports.app_fb_ptr ? vm.exports.app_fb_ptr() : vm.exports.app_framebuffer();
+  const len = vm.exports.app_fb_len ? vm.exports.app_fb_len() : vm.width * vm.height * 4;
+  const mem = new Uint8Array(vm.exports.memory.buffer, ptr, len);
+  vm.imageData.data.set(mem);
+  vm.ctx.putImageData(vm.imageData, 0, 0);
   frames += 1;
-  updateTelemetry();
 }
 
 function renderAndBlit() {
-  if (!exports) return;
-  exports.app_render();
-  blit();
+  for (const vm of vms) {
+    if (!vm.exports) continue;
+    vm.exports.app_render();
+    blitVm(vm);
+  }
+  updateTelemetry();
 }
 
 async function instantiateWasm() {
@@ -161,6 +164,136 @@ async function loadScenario(id) {
   scenarioSteps = Array.isArray(data.steps) ? data.steps : [];
 }
 
+function attachVmInput(vm) {
+  if (vm._inputAttached) return;
+  vm._inputAttached = true;
+
+  const coords = (event) => {
+    const rect = vm.canvas.getBoundingClientRect();
+    return {
+      x: Math.floor(((event.clientX - rect.left) / rect.width) * vm.width),
+      y: Math.floor(((event.clientY - rect.top) / rect.height) * vm.height),
+    };
+  };
+
+  vm.canvas.addEventListener('pointerdown', (event) => {
+    vm.canvas.focus();
+    if (!vm.exports) return;
+    const { x, y } = coords(event);
+    vm.exports.app_click(x, y);
+    relayMoves(vm);
+    renderAndBlit();
+  });
+
+  vm.canvas.addEventListener('keydown', (event) => {
+    const code = KEY_CODES[event.key];
+    if (code === undefined) return;
+    event.preventDefault();
+    if (!vm.exports) return;
+    const mods =
+      (event.shiftKey ? MODS.Shift : 0) |
+      (event.ctrlKey ? MODS.Ctrl : 0) |
+      (event.altKey ? MODS.Alt : 0) |
+      (event.metaKey ? MODS.Meta : 0);
+    if (vm.exports.app_key_mods) {
+      vm.exports.app_key_mods(code, mods);
+    } else if (vm.exports.app_key) {
+      vm.exports.app_key(code);
+    }
+    relayMoves(vm);
+    renderAndBlit();
+  });
+}
+
+function resolveVm(targetVm, forBoot = false) {
+  if (!targetVm || targetVm === 'active') return vms[0] || null;
+  const t = String(targetVm).toLowerCase();
+  if (t === 'p1' || t === 'seat1' || t === 'seat-1' || t === 'vm-01' || t === 'vm1') {
+    return vms[0] || null;
+  }
+  if (t === 'p2' || t === 'seat2' || t === 'seat-2' || t === 'vm-02' || t === 'vm2') {
+    return vms[1] || null;
+  }
+  return vms.find((v) => v.name.toLowerCase() === t) || (forBoot ? null : vms[0] || null);
+}
+
+async function bootVm(existingVm, w, h) {
+  let vm = existingVm;
+  if (!vm) {
+    const idx = vms.length;
+    const canvas = idx === 0 ? primaryCanvas : document.createElement('canvas');
+    if (idx > 0) {
+      canvas.tabIndex = 0;
+      mainEl.appendChild(canvas);
+    }
+    vm = {
+      id: idx + 1,
+      name: `vm-0${idx + 1}`,
+      canvas,
+      ctx: canvas.getContext('2d', { alpha: false }),
+      imageData: null,
+      width: w,
+      height: h,
+      exports: null,
+      mpSeat: 0,
+      mpMatchId: 0,
+      mpGame: null,
+      _inputAttached: false,
+    };
+    vms.push(vm);
+    attachVmInput(vm);
+  } else if (vm.exports?.app_destroy) {
+    vm.exports.app_destroy();
+  }
+
+  vm.exports = await instantiateWasm();
+  if (!vm.exports.app_init(w, h)) {
+    throw new Error(`app_init(${w}, ${h}) failed for ${vm.name}`);
+  }
+  const actualW = vm.exports.app_width ? vm.exports.app_width() : w;
+  const actualH = vm.exports.app_height ? vm.exports.app_height() : h;
+  resizeVmCanvas(vm, actualW, actualH);
+  return vm;
+}
+
+function relayMoves(sourceVm) {
+  if (!sourceVm?.exports || !sourceVm.mpMatchId) return;
+  if (sourceVm.mpGame === 'checkers' && sourceVm.exports.app_checkers_tx_pending) {
+    while (sourceVm.exports.app_checkers_tx_pending() > 0) {
+      const lo = sourceVm.exports.app_checkers_take_tx_lo() >>> 0;
+      const hi = sourceVm.exports.app_checkers_take_tx_hi() >>> 0;
+      const seq = sourceVm.exports.app_checkers_seq() >>> 0;
+      for (const peer of vms) {
+        if (peer !== sourceVm && peer.mpMatchId === sourceVm.mpMatchId && peer.exports?.app_checkers_apply_rx) {
+          peer.exports.app_checkers_apply_rx(seq, sourceVm.mpSeat, 1, lo, hi);
+        }
+      }
+    }
+  }
+}
+
+function getVmHash(vm, kind) {
+  if (!vm?.exports) return 0;
+  if (kind === 'checkers' && vm.exports.app_checkers_state_hash) {
+    return vm.exports.app_checkers_state_hash() >>> 0;
+  }
+  if (kind === 'chess' && vm.exports.app_chess_state_hash) {
+    return vm.exports.app_chess_state_hash() >>> 0;
+  }
+  return vm.exports.app_fb_hash ? (vm.exports.app_fb_hash() >>> 0) : 0;
+}
+
+function recordAssert(pass, desc, detail) {
+  if (pass) {
+    assertPassed += 1;
+  } else {
+    assertFailed += 1;
+    console.error(`Assert failed (${desc}): ${detail}`);
+    stopPlay();
+  }
+  updateAssertStatus();
+}
+
 async function boot() {
   stopPlay();
   ticks = 0;
@@ -169,21 +302,33 @@ async function boot() {
   assertFailed = 0;
   stepIdx = 0;
   updateAssertStatus();
-  await loadManifest();
-  if (exports?.app_destroy) exports.app_destroy();
-  exports = await instantiateWasm();
-  if (!exports.app_init(width, height)) {
-    throw new Error(`app_init(${width}, ${height}) failed`);
+  mainEl.classList.remove('split');
+  while (vms.length > 1) {
+    const extra = vms.pop();
+    if (extra.exports?.app_destroy) extra.exports.app_destroy();
+    extra.canvas.remove();
   }
-  const actualW = exports.app_width ? exports.app_width() : width;
-  const actualH = exports.app_height ? exports.app_height() : height;
-  resizeCanvas(actualW, actualH);
+  await loadManifest();
+  await bootVm(vms[0] || null, 800, 600);
   await loadScenario(scenarioEl.value);
   renderAndBlit();
 }
 
-function executeStep(s) {
-  if (!exports || !s) return;
+async function executeStep(s) {
+  if (!s) return;
+  const vm = resolveVm(s.targetVm, s.action === 'boot');
+  if (s.action === 'boot') {
+    const w = s.opts?.width ?? vm?.width ?? 800;
+    const h = s.opts?.height ?? vm?.height ?? 600;
+    await bootVm(vm, w, h);
+    return;
+  }
+  if (s.action === 'setSplitView') {
+    mainEl.classList.toggle('split', s.enabled !== false);
+    return;
+  }
+  const exports = vm?.exports;
+  if (!exports) return;
   switch (s.action) {
     case 'openApp': {
       const coords = DRAWER_APPS[s.slot];
@@ -196,26 +341,16 @@ function executeStep(s) {
     case 'click':
       if (typeof s.x === 'number' && typeof s.y === 'number') {
         exports.app_click(s.x, s.y);
+        relayMoves(vm);
       }
       break;
     case 'key':
       if (typeof s.code === 'number') {
         if (exports.app_key_mods) exports.app_key_mods(s.code, s.mods ?? 0);
         else if (exports.app_key) exports.app_key(s.code);
+        relayMoves(vm);
       }
       break;
-    case 'boot': {
-      const w = s.opts?.width ?? width;
-      const h = s.opts?.height ?? height;
-      if (exports.app_destroy) exports.app_destroy();
-      if (!exports.app_init(w, h)) {
-        throw new Error(`app_init(${w}, ${h}) failed`);
-      }
-      const actualW = exports.app_width ? exports.app_width() : w;
-      const actualH = exports.app_height ? exports.app_height() : h;
-      resizeCanvas(actualW, actualH);
-      break;
-    }
     case 'assert': {
       const type = s.assertType;
       if (!type) break;
@@ -223,24 +358,12 @@ function executeStep(s) {
       const fnName = isNot ? type.slice(0, -4) : type;
       const fn = exports[fnName] || exports[`app_${fnName}`];
       if (typeof fn !== 'function') {
-        assertFailed += 1;
-        console.error(`Assert failed (${s.desc ?? type}): missing export ${fnName}`);
-        updateAssertStatus();
-        stopPlay();
+        recordAssert(false, s.desc ?? type, `missing export ${fnName}`);
         break;
       }
       const actual = fn();
       const pass = isNot ? actual !== s.expected : actual === s.expected;
-      if (pass) {
-        assertPassed += 1;
-      } else {
-        assertFailed += 1;
-        console.error(
-          `Assert failed (${s.desc ?? type}): expected ${isNot ? 'not ' : ''}${s.expected}, got ${actual}`,
-        );
-        stopPlay();
-      }
-      updateAssertStatus();
+      recordAssert(pass, s.desc ?? type, `expected ${isNot ? 'not ' : ''}${s.expected}, got ${actual}`);
       break;
     }
     case 'seedMines': {
@@ -301,6 +424,7 @@ function executeStep(s) {
       }
       if (clickX != null && clickY != null) {
         exports.app_click(clickX, clickY);
+        relayMoves(vm);
       }
       break;
     }
@@ -327,35 +451,87 @@ function executeStep(s) {
       updateAssertStatus();
       break;
     }
+    case 'configureMatch': {
+      vm.mpGame = s.game || 'checkers';
+      vm.mpMatchId = s.matchId || 1;
+      vm.mpSeat = s.seat || 1;
+      if (vm.mpGame === 'checkers' && exports.app_checkers_set_mp) {
+        exports.app_checkers_set_mp(1, vm.mpMatchId, vm.mpSeat, s.difficulty ?? 1);
+      } else if (vm.mpGame === 'chess' && exports.app_chess_set_mp) {
+        exports.app_chess_set_mp(1, vm.mpMatchId, vm.mpSeat, s.difficulty ?? 1);
+      } else if (vm.mpGame === 'mines' && exports.app_mines_set_mp) {
+        exports.app_mines_set_mp(1, vm.mpMatchId, vm.mpSeat, s.seed ?? 42, s.maxStrikes ?? 1);
+      }
+      break;
+    }
+    case 'assertTurn': {
+      const actualTurn = vm.mpGame === 'chess'
+        ? exports.app_chess_turn?.()
+        : vm.mpGame === 'mines'
+          ? exports.app_mines_turn?.()
+          : exports.app_checkers_turn?.();
+      recordAssert(
+        actualTurn === s.seat,
+        s.desc ?? 'assertTurn',
+        `expected seat ${s.seat}, got ${actualTurn}`,
+      );
+      break;
+    }
+    case 'assertHash': {
+      const currentHash = getVmHash(vm, s.kind);
+      if (s.compareToVm) {
+        const peer = resolveVm(s.compareToVm);
+        const peerHash = getVmHash(peer, s.kind);
+        recordAssert(
+          Boolean(peer?.exports) && currentHash === peerHash,
+          s.desc ?? 'assertHash',
+          `${vm.name} (0x${currentHash.toString(16)}) vs ${s.compareToVm} (0x${peerHash.toString(16)})`,
+        );
+      } else if (s.expectedHash != null) {
+        recordAssert(
+          currentHash === s.expectedHash,
+          s.desc ?? 'assertHash',
+          `expected 0x${s.expectedHash.toString(16)}, got 0x${currentHash.toString(16)}`,
+        );
+      }
+      break;
+    }
     case 'wait':
     case 'assertState':
-    case 'assertTurn':
-    case 'assertHash':
     case 'snapshot':
     case 'splitSnapshot':
-    case 'configureMatch':
-    case 'setSplitView':
     default:
       break;
   }
 }
 
-function step() {
-  if (!exports) return;
-  ticks += 1;
+async function step() {
+  if (stepping || vms.length === 0) return;
+  stepping = true;
+  try {
+    ticks += 1;
 
-  if (stepIdx < scenarioSteps.length) {
-    executeStep(scenarioSteps[stepIdx++]);
-  }
-  if (exports.app_checkers_ai_pending?.() > 0) {
-    exports.app_checkers_step_ai?.();
-  }
-  if (exports.app_chess_ai_pending?.() > 0) {
-    exports.app_chess_step_ai?.();
-  }
+    if (stepIdx < scenarioSteps.length) {
+      await executeStep(scenarioSteps[stepIdx++]);
+    }
+    for (const vm of vms) {
+      if (!vm.exports) continue;
+      if (vm.exports.app_checkers_ai_pending?.() > 0) {
+        vm.exports.app_checkers_step_ai?.();
+      }
+      if (vm.exports.app_chess_ai_pending?.() > 0) {
+        vm.exports.app_chess_step_ai?.();
+      }
+      if (vm.exports.app_tick) vm.exports.app_tick();
+    }
+    renderAndBlit();
 
-  if (exports.app_tick) exports.app_tick();
-  renderAndBlit();
+    if (playing && scenarioSteps.length > 0 && stepIdx >= scenarioSteps.length) {
+      stopPlay();
+    }
+  } finally {
+    stepping = false;
+  }
 }
 
 function togglePlay() {
@@ -368,46 +544,6 @@ function togglePlay() {
   btnPlay.classList.add('active');
   playTimer = setInterval(step, 250);
 }
-
-function canvasCoords(event) {
-  const rect = canvas.getBoundingClientRect();
-  const x = Math.floor(((event.clientX - rect.left) / rect.width) * width);
-  const y = Math.floor(((event.clientY - rect.top) / rect.height) * height);
-  return [Math.max(0, Math.min(width - 1, x)), Math.max(0, Math.min(height - 1, y))];
-}
-
-canvas.addEventListener('click', (event) => {
-  if (!exports) return;
-  canvas.focus();
-  const [x, y] = canvasCoords(event);
-  if (exports.app_click(x, y) !== 0) renderAndBlit();
-});
-
-canvas.addEventListener('pointermove', (event) => {
-  if (!exports) return;
-  const [x, y] = canvasCoords(event);
-  if (exports.app_pointer_move(x, y) !== 0) renderAndBlit();
-});
-
-canvas.addEventListener('pointerleave', () => {
-  if (!exports) return;
-  if (exports.app_pointer_leave() !== 0) renderAndBlit();
-});
-
-canvas.addEventListener('keydown', (event) => {
-  if (!exports) return;
-  const code = KEY_CODES[event.key];
-  if (code == null) return;
-  const mods =
-    (event.shiftKey ? MODS.Shift : 0) |
-    (event.ctrlKey ? MODS.Ctrl : 0) |
-    (event.altKey ? MODS.Alt : 0) |
-    (event.metaKey ? MODS.Meta : 0);
-  if (exports.app_key_mods(code, mods) !== 0) {
-    event.preventDefault();
-    renderAndBlit();
-  }
-});
 
 scenarioEl.addEventListener('change', () => boot());
 btnBoot.addEventListener('click', () => boot());
