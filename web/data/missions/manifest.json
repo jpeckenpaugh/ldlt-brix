@@ -1,0 +1,68 @@
+[
+  {
+    "id": "system-audit",
+    "name": "System Audit",
+    "description": "Audit System App navigation across About, Fonts (with specimen inspect) and Themes (switching palette)",
+    "file": "system-audit.json"
+  },
+  {
+    "id": "mines-gold-path",
+    "name": "Minesweeper Known-Seed Victory & Detonation",
+    "description": "Execute deterministic safe sweeps on seed 42 to win, followed by single-click detonation on restart",
+    "file": "mines-gold-path.json"
+  },
+  {
+    "id": "chess-checkers-opening",
+    "name": "Chess & Checkers Opening",
+    "description": "Test dual classical board game engines: 1 move in Checkers, then 1 move in Chess against Minimax AI",
+    "file": "chess-checkers-opening.json"
+  },
+  {
+    "id": "chess-checkmate-4-moves",
+    "name": "Chess - Checkmate in 4 Moves (vs AI Easy 2-Ply)",
+    "description": "Rapid Scholar's Mate checkmate against 2-ply Easy Minimax AI in 4 moves",
+    "file": "chess-checkmate-4-moves.json"
+  },
+  {
+    "id": "chess-checkmate-6-moves",
+    "name": "Chess - Checkmate in 6 Moves (vs AI)",
+    "description": "Execute Scholar's Mate / Accelerated Queen attack against Chess Minimax AI to achieve checkmate in 6 half-moves",
+    "file": "chess-checkmate-6-moves.json"
+  },
+  {
+    "id": "chess-checkmate-long-6ply",
+    "name": "Chess - 6-Ply Hard AI Checkmate (Positional Endgame)",
+    "description": "Full strategic victory against Hard 6-Ply Minimax AI culminating in checkmate, with thinking pauses compressed for rapid replay",
+    "file": "chess-checkmate-long-6ply.json"
+  },
+  {
+    "id": "checkers-2p-entangled-convergence",
+    "name": "Checkers 2P Entangled Convergence",
+    "description": "Mathematically prove zero-drift state convergence across two separate Wasm guest linear memories over 6 opening moves via broker relay",
+    "file": "checkers-2p-entangled-convergence.json"
+  },
+  {
+    "id": "mines-2p-turn-relay",
+    "name": "Minesweeper 2P Turn Relay & Sudden Death",
+    "description": "Verify multiplayer turn-passing, bitboard scoring, and sudden-death elimination across two VMs",
+    "file": "mines-2p-turn-relay.json"
+  },
+  {
+    "id": "checkers-2p-minimax-duel",
+    "name": "Mission 7: Checkers 2P Minimax Duel (6-Ply vs 2-Ply)",
+    "description": "Complete 101-turn 2P Checkers game between two separate appliances over broker relay: vm-01 (6-Ply Hard Minimax) vs vm-02 (2-Ply Easy Minimax), culminating in terminal checkmate/elimination victory for P1",
+    "file": "checkers-2p-minimax-duel.json"
+  },
+  {
+    "id": "checkers-quad-minimax-duels",
+    "name": "Mission 8: Checkers Quad-VM Minimax Duels (2-Ply vs 4-Ply & 2-Ply vs 6-Ply)",
+    "description": "Concurrent dual-match exhibition across 4 isolated VMs in a 2×2 VGA grid: Match #1 (vm-01 4-Ply vs vm-02 2-Ply) and Match #2 (vm-03 6-Ply vs vm-04 2-Ply) progressing over broker relay with zero-drift state convergence",
+    "file": "checkers-quad-minimax-duels.json"
+  },
+  {
+    "id": "multi-display-cockpit",
+    "name": "Mission 9: Multi-Head Appliance Cockpit (3 Appliances, 4 Displays, 2 Full Endgames & Trilogy)",
+    "description": "Concurrent dual-match exhibition to full completion across 4 displays: Checkers Match #901 (Jarad vs Alex) progresses through 101 turns to terminal piece elimination, while Chess (Jarad vs FlowBot777) runs a 3-game trilogy (2-ply Scholar's Mate, 4-ply Checkmate, and 6-ply Legal's Mate) back-to-back, synchronized across broker relay with zero-drift state parity",
+    "file": "multi-display-cockpit.json"
+  }
+]

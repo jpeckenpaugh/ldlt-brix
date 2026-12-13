@@ -1,217 +1,421 @@
-<!DOCTYPE html>
+<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Lodolite Brix &mdash; Appliance Console</title>
-  <style>
-    :root {
-      color-scheme: dark;
-      --bg: #0c0e12;
-      --panel: #151921;
-      --border: #262c38;
-      --text: #e6edf3;
-      --muted: #8b949e;
-      --accent: #3fb950;
-      --accent-dim: #238636;
-      --warn: #d29922;
-      --err: #f85149;
-    }
-    * { box-sizing: border-box; }
-    body {
-      margin: 0;
-      padding: 24px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-      background: var(--bg);
-      color: var(--text);
-      display: flex;
-      justify-content: center;
-    }
-    .console {
-      width: 100%;
-      max-width: 920px;
-      background: var(--panel);
-      border: 1px solid var(--border);
-      border-radius: 10px;
-      padding: 20px;
-      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
-    }
-    header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      border-bottom: 1px solid var(--border);
-      padding-bottom: 12px;
-      margin-bottom: 16px;
-    }
-    header h1 {
-      margin: 0;
-      font-size: 1.1rem;
-      letter-spacing: 0.04em;
-    }
-    .status-pill {
-      font-size: 0.75rem;
-      padding: 4px 10px;
-      border-radius: 999px;
-      background: #1f242d;
-      border: 1px solid var(--border);
-      color: var(--muted);
-    }
-    .status-pill.ready {
-      color: var(--accent);
-      border-color: var(--accent-dim);
-    }
-    .workspace {
-      display: grid;
-      grid-template-columns: 1fr 280px;
-      gap: 20px;
-      align-items: start;
-    }
-    @media (max-width: 760px) {
-      .workspace { grid-template-columns: 1fr; }
-    }
-    .viewport {
-      background: #07090c;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 12px;
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 10px;
-    }
-    canvas {
-      width: 100%;
-      max-width: 800px;
-      aspect-ratio: 4 / 3;
-      image-rendering: pixelated;
-      border: 1px solid var(--border);
-      background: #000;
-      cursor: default;
-    }
-    .hint {
-      font-size: 0.75rem;
-      color: var(--muted);
-    }
-    .sidebar {
-      display: flex;
-      flex-direction: column;
-      gap: 14px;
-    }
-    .card {
-      background: #0f1319;
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 12px;
-    }
-    .card h2 {
-      margin: 0 0 10px 0;
-      font-size: 0.78rem;
-      text-transform: uppercase;
-      letter-spacing: 0.08em;
-      color: var(--muted);
-    }
-    .btn-row {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-    }
-    button, select {
-      font-family: inherit;
-      font-size: 0.82rem;
-      background: #1c222b;
-      color: var(--text);
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      padding: 7px 11px;
-      cursor: pointer;
-    }
-    button:hover:not(:disabled) {
-      border-color: #485264;
-      background: #232a35;
-    }
-    button.primary {
-      background: var(--accent-dim);
-      border-color: var(--accent);
-      color: #fff;
-    }
-    button:disabled {
-      opacity: 0.45;
-      cursor: not-allowed;
-    }
-    select {
-      width: 100%;
-    }
-    .telemetry {
-      display: grid;
-      grid-template-columns: auto 1fr;
-      gap: 6px 12px;
-      font-size: 0.8rem;
-    }
-    .telemetry dt { color: var(--muted); }
-    .telemetry dd {
-      margin: 0;
-      text-align: right;
-      word-break: break-all;
-    }
-  </style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Test Appliance Orchestration Console</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="css/drawers.css">
+  <link rel="stylesheet" href="css/launchpad.css">
 </head>
 <body>
-  <main class="console">
-    <header>
-      <h1>LODOLITE BRIX // WASM HYPERVISOR</h1>
-      <span id="status-pill" class="status-pill">OFFLINE</span>
-    </header>
+  <!-- Fixed Top HUD Bar (height: ~44px) -->
+  <header class="topbar">
+    <div class="brand">
+      <button class="pane-toggle-btn active-toggle" id="toggle-sidebar-btn" type="button" title="Toggle Sidebar [◧]">◧ Sidebar</button>
+      <span class="chip" aria-hidden="true"></span>
+      <span class="product">⚡ HYPERVISOR <em>ORCHESTRATOR</em></span>
+      <button class="cluster-pill live-toggle" id="host-stats-pill" type="button" title="Toggle detailed Host &amp; Wasm Hypervisor telemetry drawer in Inspector">
+        <span class="dot running"></span>
+        <span>Local Host · <b id="h-guests-pill">0</b> VMs · Uptime <b id="h-uptime-pill">00:00:00</b></span>
+        <span style="font-size: 9px; opacity: 0.7;">[▾ TELEMETRY]</span>
+      </button>
+    </div>
+    <div class="topbar-right">
+      <button class="pane-toggle-btn" id="launchpad-nav-btn" type="button" title="Open Scenario &amp; Mission Launchpad" style="color: #a78bfa; border-color: #8b5cf688;">🚀 Launchpad</button>
+      <button class="pane-toggle-btn active-toggle" id="toggle-inspector-btn" type="button" title="Toggle Inspector Pane [◨]">◨ Inspector</button>
+      <nav class="nav-links">
+        <a class="nav-link" href="./v2/">v2 baseline →</a>
+        <a class="nav-link" href="./v1/">v1 gallery →</a>
+      </nav>
+    </div>
+  </header>
 
-    <section class="workspace">
-      <div class="viewport">
-        <canvas id="fb-canvas" width="256" height="256"></canvas>
-        <div id="selection-hint" class="hint">Boot the appliance, then click two squares to move or use Step/Play.</div>
-      </div>
-
-      <aside class="sidebar">
-        <div class="card">
-          <h2>Appliance</h2>
-          <div class="btn-row">
-            <button id="btn-boot" class="primary">Boot</button>
-            <button id="btn-reset" disabled>Reset</button>
-          </div>
-        </div>
-
-        <div class="card">
-          <h2>Scenario</h2>
-          <select id="scenario-select">
-            <option value="1p">Single-Player Checkers</option>
-            <option value="2p">2-Player Checkers</option>
+  <!-- Middle Work Area: Sidebar + Stage + Inspector -->
+  <div class="work-area">
+    <!-- Collapsible Left Sidebar (~250px) -->
+    <aside class="sidebar" id="sidebar">
+      <header class="sidebar-header">
+        <span class="sidebar-header-title">◧ Navigation</span>
+        <button class="pin-toggle-btn pinned" id="pin-sidebar-btn" type="button" title="Pin / Unpin Sidebar">📌 Pin</button>
+      </header>
+      <!-- VM Provisioning -->
+      <section class="sidebar-section" aria-label="VM Provisioning">
+        <div class="sidebar-title"><span>+ Deploy Guest VM</span></div>
+        <div class="sidebar-row">
+          <select class="res-select" id="vm-build" aria-label="Appliance build version for new guest" title="Select immutable appliance build from registry.json">
+            <option value="build-06" selected>Build #6 · v0.3.4+a (FiveSeven crates.io font)</option>
+            <option value="build-05">Build #5 · v0.3.4 (Crates.io Engine Swap)</option>
+            <option value="build-04">Build #4 · v0.3.3 (Chess + Checkers + 2P/LAN)</option>
+            <option value="build-03">Build #3 · v0.3.2+a (Chess + Checkers + 2P)</option>
+            <option value="build-02">Build #2 · v0.3.0+a (2P Mines + Registry)</option>
+            <option value="build-01">Build #1 · v0.2.0 (1P Baseline)</option>
           </select>
+          <select class="res-select" id="vm-res" aria-label="New guest framebuffer resolution" title="Framebuffer resolution for + new guest">
+            <optgroup label="Desktop / HD (Landscape)">
+              <option value="1280x720" selected>720p · 1280×720 (16:9)</option>
+              <option value="1920x1080">1080p · 1920×1080 (16:9)</option>
+              <option value="640x480">VGA · 640×480 (4:3)</option>
+            </optgroup>
+            <optgroup label="Desktop / HD (Portrait)">
+              <option value="720x1280">720p Portrait · 720×1280</option>
+              <option value="1080x1920">1080p Portrait · 1080×1920</option>
+              <option value="480x640">VGA Portrait · 480×640</option>
+            </optgroup>
+            <optgroup label="Mobile Viewport">
+              <option value="390x844">Mobile Portrait · 390×844</option>
+              <option value="844x390">Mobile Landscape · 844×390</option>
+              <option value="360x800">Mobile Portrait · 360×800</option>
+              <option value="800x360">Mobile Landscape · 800×360</option>
+            </optgroup>
+          </select>
+          <button class="btn-bar primary" id="new-vm" type="button" title="Deploy a new guest VM into the hypervisor">+ Deploy VM</button>
         </div>
+      </section>
 
-        <div class="card">
-          <h2>Execution</h2>
-          <div class="btn-row">
-            <button id="btn-step" disabled>Step</button>
-            <button id="btn-play" disabled>Play</button>
-            <button id="btn-pause" disabled>Pause</button>
+      <!-- Active VM Instances Inventory -->
+      <section class="sidebar-section" aria-label="Guest Instances">
+        <div class="sidebar-title"><span>VM Inventory</span></div>
+        <div class="tabs" id="tabs" role="tablist" aria-label="guest instances"></div>
+      </section>
+
+      <!-- Workloads & Quick Match -->
+      <section class="sidebar-section" aria-label="Workloads &amp; Matchmaking">
+        <div class="sidebar-title"><span>Workloads / Match</span></div>
+        <div class="sidebar-row">
+          <button class="btn-bar" id="chs-match-btn" type="button" title="Start 2-Player Chess match">♟️ 2P Chess</button>
+          <button class="btn-bar" id="chk-match-btn" type="button" title="Start 2-Player Checkers match">♟️ 2P Checkers</button>
+          <button class="btn-bar" id="mp-match-btn" type="button" title="Start 2-Player Mines match">🎮 2P Mines</button>
+          <button class="btn-bar" id="net-match-btn" type="button" title="Create or Join Network Match" style="color: #38bdf8; border-color: #38bdf866;">🌐 Network Match</button>
+        </div>
+      </section>
+
+      <!-- Automation & Flight Deck -->
+      <section class="sidebar-section" aria-label="Automation Flight Deck">
+        <div class="sidebar-title"><span>Automation</span></div>
+        <div class="sidebar-row">
+          <button class="btn-bar primary" id="autopilot-btn" type="button" title="Toggle Auto Pilot Mission Control" style="color: #c4b5fd; border-color: #8b5cf688; background: #4f46e522;">✈️ Auto Pilot</button>
+          <button class="btn-bar" id="record-btn" type="button" title="Record live session clicks and keypresses" style="color: #ef4444; border-color: #ef444466;">⏺ Record</button>
+          <button class="btn-bar" id="traj-drawer-btn" type="button" title="Open Trajectory Flight Bar / Drawer" style="color: #38bdf8; border-color: #38bdf866;">🎬 Trajectory</button>
+          <button class="btn-bar" id="step1-btn" type="button" title="Run automated Step 1 pipeline">▶ Step 1</button>
+        </div>
+      </section>
+
+      <!-- Layout & Observability -->
+      <section class="sidebar-section" aria-label="Layout &amp; Observability Controls">
+        <div class="sidebar-title"><span>Observability</span></div>
+        <div class="sidebar-row">
+          <button class="btn-bar" id="ab-btn" type="button" title="Compare Build #3 vs Build #2 side-by-side">⇄ A/B Builds</button>
+          <button class="btn-bar" id="split-btn" type="button" title="Toggle split view">⧉ Split View</button>
+          <button class="btn-bar" id="fullscreen-btn" type="button" title="Open active guest in Zen Fullscreen">⤢ Fullscreen</button>
+          <button class="btn-bar" id="snap-btn" type="button" title="Capture framebuffer snapshot">📷 Snapshot</button>
+          <button class="btn-bar" id="multi-res-btn" type="button" title="Generate Multi-Resolution Snapshot Matrix across 7 viewports" style="color: #a78bfa; border-color: #8b5cf666;">📷 Multi-Res Board</button>
+          <label class="diag"><input id="pattern" type="checkbox"> Test Pattern Diag</label>
+        </div>
+      </section>
+    </aside>
+
+    <!-- Edge Peek Tab for Left Sidebar (Persistent when unpinned/closed) -->
+    <div class="peek-tab-left" id="peek-tab-sidebar" title="Open Sidebar [◧]">
+      <span class="peek-tab-label">Sidebar</span>
+    </div>
+
+    <!-- Central Stage: Dynamic Scaling Container -->
+    <main class="stage" id="stage">
+      <div class="panels" id="panels"></div>
+    </main>
+
+    <!-- Edge Peek Tab for Right Inspector (Persistent when unpinned/closed) -->
+    <div class="peek-tab-right" id="peek-tab-inspector" title="Open Inspector [◨]">
+      <span class="peek-tab-label">Inspector</span>
+    </div>
+
+    <!-- Collapsible Right Inspector Pane (~380px) -->
+    <aside class="inspector-pane" id="inspector-pane">
+      <header class="inspector-header">
+        <span class="inspector-header-title">⚡ Hypervisor Inspector</span>
+        <div style="display: flex; align-items: center; gap: 4px;">
+          <button class="pin-toggle-btn pinned" id="pin-inspector-btn" type="button" title="Pin / Unpin Inspector">📌 Pin</button>
+          <button class="inspector-close-btn" id="close-inspector-btn" type="button" title="Close Inspector">✕</button>
+        </div>
+      </header>
+
+      <div class="inspector-content">
+        <!-- Host Hypervisor Telemetry -->
+        <section class="host-telemetry-drawer" id="host-stats-drawer" hidden aria-label="host hypervisor telemetry">
+          <div class="drawer-head">
+            <span>Host Hypervisor Telemetry</span>
           </div>
-        </div>
+          <div class="host-stats">
+            <div class="hstat"><span>immutable builds</span><b id="h-builds">3</b></div>
+            <div class="hstat"><span>wasm module</span><b id="h-module">—</b></div>
+            <div class="hstat"><span>active guests</span><b id="h-guests">0</b></div>
+            <div class="hstat"><span>broker matches</span><b id="h-matches">0</b></div>
+            <div class="hstat"><span>mem reserved</span><b id="h-mem">0 B</b></div>
+            <div class="hstat"><span>framebuffer blits</span><b id="h-frames">0</b></div>
+            <div class="hstat"><span>snapshots</span><b id="h-snaps">0</b></div>
+            <div class="hstat"><span>hypervisor uptime</span><b id="h-uptime" class="live">00:00:00</b></div>
+          </div>
+        </section>
 
-        <div class="card">
-          <h2>Telemetry</h2>
-          <dl class="telemetry">
-            <dt>Ticks (60Hz)</dt>
-            <dd id="tel-ticks">0</dd>
-            <dt>Frames (10Hz)</dt>
-            <dd id="tel-frames">0</dd>
-            <dt>Active Seat</dt>
-            <dd id="tel-seat">0</dd>
-            <dt>State Digest</dt>
-            <dd id="tel-digest">0x0000000000000000</dd>
-          </dl>
-        </div>
-      </aside>
-    </section>
-  </main>
+        <!-- Auto Pilot Drawer -->
+        <section class="drawer" id="autopilot-panel" hidden>
+          <div class="drawer-head">
+            <span>✈️ Auto Pilot · Mission Control (<b id="ap-runner-state">idle</b>)</span>
+            <div>
+              <button class="btn-bar" id="ap-hide-btn" type="button">hide</button>
+            </div>
+          </div>
+          <div class="ap-box">
+            <div class="ap-controls-row">
+              <label for="ap-mission-select"><b>Mission:</b></label>
+              <select id="ap-mission-select" class="res-select">
+                <option value="system-audit">System Audit (About → Fonts → Theme)</option>
+                <option value="mines-gold-path">Minesweeper Known-Seed Victory &amp; Detonation</option>
+                <option value="chess-checkers-opening">Chess &amp; Checkers Opening vs Minimax AI</option>
+                <option value="chess-checkmate-6-moves">Chess - Checkmate in 6 Moves (vs AI)</option>
+                <option value="checkers-2p-entangled-convergence">Mission 5: Checkers 2P Entangled Convergence (Dual-VM)</option>
+                <option value="mines-2p-turn-relay">Mission 6: Minesweeper 2P Turn Relay (Dual-VM)</option>
+              </select>
+              <label for="ap-pacing-select"><b>Pacing:</b></label>
+              <select id="ap-pacing-select" class="res-select">
+                <option value="400">Live Paced (400ms)</option>
+                <option value="200">Rushed (200ms)</option>
+                <option value="100">Fast (100ms)</option>
+                <option value="50">Turbo (50ms)</option>
+                <option value="0">Instant (0ms)</option>
+                <option value="800">Slow Observability (800ms)</option>
+              </select>
+              <label for="ap-res-select"><b>Resolution:</b></label>
+              <select id="ap-res-select" class="res-select">
+                <option value="default" selected>Mission Default (390×844 Mobile Portrait)</option>
+                <option value="390x844">390×844 · Mobile Portrait (2P Split Preferred)</option>
+                <option value="844x390">844×390 · Mobile Landscape (4P Grid Preferred)</option>
+                <option value="1280x720">1280×720 · 720p HD Desktop</option>
+                <option value="1920x1080">1920×1080 · 1080p Full HD</option>
+                <option value="640x480">640×480 · VGA</option>
+              </select>
+              <div style="display:flex; gap:4px; flex-wrap:wrap; margin-top:2px;">
+                <button class="btn-bar primary" id="ap-run-btn" type="button" style="color: #a78bfa; border-color: #8b5cf688;">▶ Run</button>
+                <button class="btn-bar" id="ap-pause-btn" type="button" disabled>⏸ Pause</button>
+                <button class="btn-bar" id="ap-resume-btn" type="button" disabled>▶ Resume</button>
+                <button class="btn-bar" id="ap-cancel-btn" type="button" disabled>✕ Cancel</button>
+                <span id="ap-status-badge" class="ap-badge" style="display: none;">Ready</span>
+              </div>
+            </div>
 
-  <script src="/host.js" defer></script>
+            <div>
+              <div style="display: flex; justify-content: space-between; margin-bottom: 4px; color: var(--dim);">
+                <span id="ap-step-label">Step 0/0 · Ready to execute flight plan</span>
+                <span id="ap-timer-label">0ms</span>
+              </div>
+              <div class="ap-progress-bar-wrap">
+                <div class="ap-progress-bar-fill" id="ap-progress-bar"></div>
+              </div>
+            </div>
+
+            <div>
+              <h4 style="margin: 0 0 4px; font: 600 10px/1 var(--mono); color: var(--accent); letter-spacing: 0.1em; text-transform: uppercase;">Execution Log</h4>
+              <ul class="ap-log" id="ap-log-list">
+                <li>Select a mission above and click [▶ Run] to begin automated flight plan.</li>
+              </ul>
+            </div>
+
+            <div id="ap-gallery-container" style="display: none;">
+              <h4 style="margin: 6px 0 4px; font: 600 10px/1 var(--mono); color: #38bdf8; letter-spacing: 0.1em; text-transform: uppercase;">Mission Snapshots Tray (<span id="ap-snap-count">0</span>)</h4>
+              <div class="ap-gallery-tray" id="ap-gallery-tray"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Trajectory Drawer -->
+        <section class="drawer" id="trajectory-drawer" hidden>
+          <div class="drawer-head">
+            <span>🎬 Trajectory Flight Bar (<b id="traj-runner-state">idle</b>)</span>
+            <div>
+              <button class="btn-bar" id="traj-hide-btn" type="button">hide</button>
+            </div>
+          </div>
+          <div class="traj-box">
+            <!-- Status Banner -->
+            <div class="traj-banner-row">
+              <div class="traj-stats-cluster">
+                <div class="traj-stat-item">
+                  <span>Status:</span>
+                  <span id="traj-status-badge" class="traj-badge neutral">IDLE</span>
+                </div>
+                <div class="traj-stat-item">
+                  <span>Actions:</span>
+                  <b id="traj-actions-stat">0</b>
+                </div>
+                <div class="traj-stat-item">
+                  <span>Duration:</span>
+                  <b id="traj-duration-stat">0ms</b>
+                </div>
+                <div class="traj-stat-item">
+                  <span>Parity:</span>
+                  <span id="traj-parity-badge" class="traj-badge ok">100% OK</span>
+                </div>
+                <div class="traj-stat-item">
+                  <span>Target:</span>
+                  <b id="traj-target-stat">—</b>
+                </div>
+                <div class="traj-stat-item">
+                  <span>Recorded:</span>
+                  <b id="traj-recorded-res-stat">—</b>
+                </div>
+              </div>
+              <div style="display: flex; gap: 4px; flex-wrap: wrap;">
+                <button class="btn-bar" id="traj-save-btn" type="button" title="Download trajectory recording">⬇ Save</button>
+                <input type="file" id="traj-file-input" accept=".json" style="display: none;">
+                <button class="btn-bar" id="traj-load-btn" type="button" title="Load trajectory JSON">⬆ Load</button>
+                <button class="btn-bar primary" id="traj-convert-btn" type="button" title="Convert to Mission" style="color: #a78bfa; border-color: #8b5cf688;">✈️ Convert</button>
+              </div>
+            </div>
+
+            <!-- Playback Controls -->
+            <div class="traj-controls-cluster">
+              <button class="btn-bar" id="traj-step-btn" type="button" title="Step forward 1 event">⏮ Step</button>
+              <button class="btn-bar primary" id="traj-play-btn" type="button" title="Play">▶ Play</button>
+              <button class="btn-bar" id="traj-pause-btn" type="button" disabled title="Pause">⏸</button>
+              <button class="btn-bar" id="traj-stop-btn" type="button" title="Stop">⏹</button>
+              <div class="speed-btn-group" id="traj-mode-group">
+                <button class="btn-bar active-speed" data-mode="auto" type="button">Auto</button>
+                <button class="btn-bar" data-mode="physical" type="button">1:1</button>
+                <button class="btn-bar" data-mode="semantic" type="button">Semantic</button>
+              </div>
+              <div class="speed-btn-group" id="traj-speed-group">
+                <button class="btn-bar" data-speed="0.5" type="button">0.5x</button>
+                <button class="btn-bar active-speed" data-speed="1.0" type="button">1x</button>
+                <button class="btn-bar" data-speed="2.0" type="button">2x</button>
+                <button class="btn-bar" data-speed="0" type="button">MAX</button>
+              </div>
+            </div>
+
+            <!-- Timeline Progress -->
+            <div>
+              <div style="display: flex; justify-content: space-between; margin-bottom: 2px; color: var(--dim); font-size: 9px;">
+                <span id="traj-action-label">Action 0/0 · Ready</span>
+                <span id="traj-progress-pct">0%</span>
+              </div>
+              <div class="traj-timeline-wrap">
+                <div class="traj-timeline-fill" id="traj-timeline-fill"></div>
+              </div>
+            </div>
+
+            <!-- Event Stream Log -->
+            <div>
+              <h4 style="margin: 0 0 2px; font: 600 9px/1 var(--mono); color: #38bdf8; letter-spacing: 0.08em; text-transform: uppercase;">Event Stream &amp; Hash Ledger</h4>
+              <ul class="traj-events-list" id="traj-events-list">
+                <li>Click [⏺ Record] or load trajectory JSON.</li>
+              </ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- Multiplayer & SQLite Broker Drawer -->
+        <section class="drawer" id="broker-drawer" hidden>
+          <div class="drawer-head">
+            <span>⚡ FastAPI + SQLite Match Broker (<b id="broker-status">idle</b>)</span>
+            <div>
+              <button class="btn-bar" id="broker-reset-btn" type="button">↻ new</button>
+              <button class="btn-bar" id="broker-hide-btn" type="button">hide</button>
+            </div>
+          </div>
+          <div class="net-box" id="net-broker-panel">
+            <h4>
+              <span>🌐 Cross-Browser Matchmaking &amp; Relay</span>
+              <span id="net-relay-status" class="badge-online">Mode: Local</span>
+            </h4>
+            <div class="net-controls">
+              <button class="btn-bar primary" id="net-create-chs" type="button">Create Chess P1</button>
+              <button class="btn-bar primary" id="net-create-chk" type="button">Create Checkers P1</button>
+              <button class="btn-bar primary" id="net-create-mines" type="button">Create Mines P1</button>
+              <div style="display:flex; gap:4px; width:100%; margin-top:4px;">
+                <input type="text" id="net-join-id" placeholder="Match ID (e.g. 100)">
+                <button class="btn-bar" id="net-join-p1-btn" type="button" title="Join Seat P1">Join P1</button>
+                <button class="btn-bar" id="net-join-p2-btn" type="button" title="Join Seat P2">Join P2</button>
+              </div>
+            </div>
+            <div id="net-room-info" style="display:none; align-items:center; gap:6px; flex-wrap:wrap; background:#070b10; padding:4px 8px; border-radius:4px; border:1px solid #1e3a5f;">
+              <span>URL: <code id="net-room-link" style="color:var(--ok);">—</code></span>
+              <button class="btn-bar" id="net-copy-link-btn" type="button" style="padding:1px 6px;">📋 Copy</button>
+              <span id="net-room-msg" style="color:var(--dimmer); font-size:9px;">Share to join</span>
+            </div>
+          </div>
+          <div class="broker-grid">
+            <div class="sql-box">
+              <h4>sqlite table · matches</h4>
+              <table class="sql-table">
+                <thead>
+                  <tr><th>id</th><th>game</th><th>seats</th><th>turn</th><th>state</th><th>hash</th><th>seq</th><th>status</th></tr>
+                </thead>
+                <tbody id="broker-matches-tbody"></tbody>
+              </table>
+            </div>
+            <div class="sql-box">
+              <h4>match_events (<span id="broker-events-count">0</span>)</h4>
+              <ul class="sql-log" id="broker-events-log"></ul>
+            </div>
+          </div>
+        </section>
+
+        <!-- Snapshots Gallery Drawer -->
+        <section class="drawer" id="snapshots-drawer" hidden>
+          <div class="drawer-head">
+            <span>Captured Snapshots (<b id="snap-count">0</b>)</span>
+            <div style="display:flex; gap:4px; align-items:center;">
+              <button class="btn-bar" id="drawer-multi-res-btn" type="button" title="Capture Multi-Res Matrix for active guest" style="color: #a78bfa; border-color: #8b5cf666;">📷 Multi-Res</button>
+              <button class="btn-bar" id="clear-snaps" type="button">clear</button>
+            </div>
+          </div>
+          <div class="snap-list" id="snap-list"></div>
+        </section>
+      </div>
+    </aside>
+  </div>
+
+  <!-- Fixed Bottom Status Bar (height: ~24px) -->
+  <footer class="statusbar">
+    <span id="sb-left"><span class="ok">ready</span> · hypervisor online</span>
+    <span>rgba8888 · <b id="sb-res">1280×720</b> · rust wasm32 · <b id="sb-copies">0</b> blits</span>
+  </footer>
+
+  <!-- Focused Fullscreen Overlay & Dynamic Viewport -->
+  <div id="fullscreen-overlay" hidden aria-hidden="true">
+    <div id="fullscreen-hud" class="hud-visible">
+      <span class="hud-title" id="fs-hud-title">vm-01</span>
+      <span class="hud-pill" id="fs-hud-pill">Match #1 · Turn P1</span>
+      <span class="hud-res" id="fs-hud-res">1280×720</span>
+      <button class="hud-exit-btn" id="fs-exit-btn" type="button" title="Exit Fullscreen (Esc)">✕ Exit</button>
+    </div>
+    <div id="fullscreen-canvas-container"></div>
+  </div>
+
+  <!-- Multi-Resolution Matrix Preview Modal -->
+  <div class="matrix-modal-backdrop" id="matrix-modal" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="matrix-modal-title">
+    <div class="matrix-modal-card">
+      <header class="matrix-modal-header">
+        <div class="matrix-modal-title">
+          <span id="matrix-modal-title">⚡ Multi-Resolution Viewport Matrix</span>
+          <span class="badge" id="matrix-modal-badge">9 Viewports</span>
+        </div>
+        <div class="matrix-modal-actions">
+          <button class="btn-bar" id="matrix-save-drawer-btn" type="button" title="Save snapshot card into Hypervisor Snapshots Drawer">📁 Save to Drawer</button>
+          <a class="btn-bar primary" id="matrix-dl-btn" href="#" download="multi-res-matrix.png" style="text-decoration:none; display:inline-flex; align-items:center;">↓ Download PNG Master Board</a>
+          <button class="btn-bar" id="matrix-close-btn" type="button" title="Close Preview (Esc)">✕</button>
+        </div>
+      </header>
+      <div class="matrix-modal-body" id="matrix-modal-body">
+        <img class="matrix-modal-img" id="matrix-modal-img" src="" alt="Multi-Resolution Viewport Matrix">
+      </div>
+      <footer class="matrix-modal-footer">
+        <span id="matrix-modal-status">1920×1080 down to 360×800 · Click image to toggle pan / 1:1 zoom</span>
+        <span id="matrix-modal-res">Master: 2048px width</span>
+      </footer>
+    </div>
+  </div>
+
+  <script type="module" src="./host.js"></script>
 </body>
 </html>
