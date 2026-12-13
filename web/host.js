@@ -221,7 +221,7 @@ function executeStep(s) {
       if (!type) break;
       const isNot = type.endsWith('_not');
       const fnName = isNot ? type.slice(0, -4) : type;
-      const fn = exports[fnName];
+      const fn = exports[fnName] || exports[`app_${fnName}`];
       if (typeof fn !== 'function') {
         assertFailed += 1;
         console.error(`Assert failed (${s.desc ?? type}): missing export ${fnName}`);
