@@ -1,0 +1,61 @@
+name: rust workspace
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+env:
+  CARGO_TERM_COLOR: always
+
+permissions:
+  contents: read
+
+concurrency:
+  group: rust-workspace-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: fmt, check, clippy, test, doc, wasm32
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: wasm32-unknown-unknown
+
+      - name: Format
+        run: cargo fmt --all -- --check
+
+      - name: Check workspace
+        run: cargo check --workspace --locked --offline
+
+      - name: Check ldlt-brix-core (wasm32, no_std)
+        run: cargo check -p ldlt-brix-core --target wasm32-unknown-unknown --no-default-features --locked --offline
+
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked --offline -- -D warnings
+
+      - name: Test workspace
+        run: cargo test --workspace --locked --offline
+
+      - name: Doc workspace
+        run: cargo doc --workspace --no-deps --locked --offline
+
+  package:
+    name: package ldlt-brix-core
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Package and list ldlt-brix-core
+        run: |
+          cargo package -p ldlt-brix-core --locked
+          cargo package -p ldlt-brix-core --list

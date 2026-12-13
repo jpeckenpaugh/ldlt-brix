@@ -1,0 +1,23 @@
+[package]
+name = "ldlt-brix-core"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+license = "MIT"
+description = "Minimum no_std contract for deterministic Lodolite Brix computational appliances"
+repository = "https://github.com/jpeckenpaugh/ldlt-brix"
+documentation = "https://docs.rs/ldlt-brix-core"
+readme = "README.md"
+keywords = ["no_std", "deterministic", "state-machine", "appliance", "wasm"]
+categories = ["no-std", "embedded", "simulation"]
+include = [
+    "src/**/*.rs",
+    "README.md",
+    "LICENSE",
+]
+
+[lib]
+name = "ldlt_brix_core"
+path = "src/lib.rs"
+
+[dependencies]
