@@ -22,26 +22,11 @@ const MODS = { Shift: 1, Ctrl: 2, Alt: 4, Meta: 8 };
 // Home drawer icon centers at 800x600 (top-left Home button + drawer/dock)
 const HOME_BUTTON = [22, 16];
 const DRAWER_APPS = {
+  system: [76, 232],
   mines: [152, 232],
   checkers: [76, 406],
   chess: [352, 232],
 };
-
-// Legal Checkers opening moves in Pass & Play mode (800x600, TITLE_H=32, board=(24,100), cell=54)
-function boardSquareCoords(row, col) {
-  return [24 + col * 54 + 27, 100 + row * 54 + 27];
-}
-
-const CHECKERS_OPENING_MOVES = [
-  boardSquareCoords(5, 0), // Select Red piece at (5, 0) [sq 21]
-  boardSquareCoords(4, 1), // Move to (4, 1) [sq 17]
-  boardSquareCoords(2, 1), // Select Black piece at (2, 1) [sq 9]
-  boardSquareCoords(3, 0), // Move to (3, 0) [sq 13]
-  boardSquareCoords(5, 2), // Select Red piece at (5, 2) [sq 22]
-  boardSquareCoords(4, 3), // Move to (4, 3) [sq 18]
-  boardSquareCoords(2, 3), // Select Black piece at (2, 3) [sq 10]
-  boardSquareCoords(3, 2), // Move to (3, 2) [sq 14]
-];
 
 const canvas = document.getElementById('screen');
 const ctx = canvas.getContext('2d', { alpha: false });
@@ -60,7 +45,10 @@ let ticks = 0;
 let frames = 0;
 let playing = false;
 let playTimer = null;
-let checkersMoveIdx = 0;
+let missionsManifest = [];
+const missionCache = new Map();
+let scenarioSteps = [];
+let stepIdx = 0;
 
 function updateTelemetry() {
   statTicks.textContent = String(ticks);
@@ -116,80 +104,99 @@ function stopPlay() {
   btnPlay.classList.remove('active');
 }
 
-function openScenario(name) {
-  if (!exports) return;
-  checkersMoveIdx = 0;
-  if (name === 'desktop') return;
+async function loadManifest() {
+  if (missionsManifest.length > 0) return;
+  const res = await fetch('/missions/manifest.json');
+  if (!res.ok) throw new Error(`Failed to fetch /missions/manifest.json: ${res.status}`);
+  missionsManifest = await res.json();
+  for (const m of missionsManifest) {
+    const opt = document.createElement('option');
+    opt.value = m.id;
+    opt.textContent = m.name;
+    scenarioEl.appendChild(opt);
+  }
+}
 
-  const coords = DRAWER_APPS[name];
-  if (!coords) return;
-  exports.app_click(HOME_BUTTON[0], HOME_BUTTON[1]);
-  exports.app_click(coords[0], coords[1]);
-  renderAndBlit();
+async function loadScenario(id) {
+  stepIdx = 0;
+  scenarioSteps = [];
+  if (!id || id === 'desktop') return;
+  const entry = missionsManifest.find((m) => m.id === id);
+  if (!entry) return;
+  if (!missionCache.has(id)) {
+    const res = await fetch(`/missions/${entry.file}`);
+    if (!res.ok) throw new Error(`Failed to fetch /missions/${entry.file}: ${res.status}`);
+    missionCache.set(id, await res.json());
+  }
+  const data = missionCache.get(id);
+  scenarioSteps = Array.isArray(data.steps) ? data.steps : [];
 }
 
 async function boot() {
   stopPlay();
   ticks = 0;
   frames = 0;
-  checkersMoveIdx = 0;
+  stepIdx = 0;
+  await loadManifest();
   if (exports?.app_destroy) exports.app_destroy();
   exports = await instantiateWasm();
   if (!exports.app_init(WIDTH, HEIGHT)) {
     throw new Error('app_init(800, 600) failed');
   }
+  await loadScenario(scenarioEl.value);
   renderAndBlit();
-  openScenario(scenarioEl.value);
 }
 
-function tryRandomCheckersMove() {
-  if (!exports?.app_state_digest) return false;
-  const squares = [];
-  for (let r = 0; r < 8; r++) {
-    for (let c = 0; c < 8; c++) {
-      if ((r + c) % 2 === 1) squares.push([r, c]);
-    }
-  }
-  for (let i = squares.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [squares[i], squares[j]] = [squares[j], squares[i]];
-  }
-
-  const dirs = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
-  const before = exports.app_state_digest();
-
-  for (const [r, c] of squares) {
-    const [sx, sy] = boardSquareCoords(r, c);
-    for (const dist of [2, 1]) {
-      for (const [dr, dc] of dirs) {
-        const nr = r + dr * dist;
-        const nc = c + dc * dist;
-        if (nr < 0 || nr >= 8 || nc < 0 || nc >= 8) continue;
-        const [dx, dy] = boardSquareCoords(nr, nc);
-        exports.app_click(sx, sy);
-        exports.app_click(dx, dy);
-        if (exports.app_state_digest() !== before) {
-          return true;
-        }
+function executeStep(s) {
+  if (!exports || !s) return;
+  switch (s.action) {
+    case 'openApp': {
+      const coords = DRAWER_APPS[s.slot];
+      if (coords) {
+        exports.app_click(HOME_BUTTON[0], HOME_BUTTON[1]);
+        exports.app_click(coords[0], coords[1]);
       }
+      break;
     }
+    case 'click':
+      if (typeof s.x === 'number' && typeof s.y === 'number') {
+        exports.app_click(s.x, s.y);
+      }
+      break;
+    case 'key':
+      if (typeof s.code === 'number') {
+        if (exports.app_key_mods) exports.app_key_mods(s.code, s.mods ?? 0);
+        else if (exports.app_key) exports.app_key(s.code);
+      }
+      break;
+    case 'boot':
+    case 'wait':
+    case 'assert':
+    case 'assertState':
+    case 'assertStatus':
+    case 'assertTurn':
+    case 'assertHash':
+    case 'snapshot':
+    case 'splitSnapshot':
+    case 'seedMines':
+    case 'configureMatch':
+    case 'setSplitView':
+    case 'clickCell':
+    case 'clickSquare':
+    default:
+      break;
   }
-  return false;
 }
 
 function step() {
   if (!exports) return;
   ticks += 1;
 
-  if (scenarioEl.value === 'checkers') {
-    if (exports.app_checkers_ai_pending?.() > 0) {
-      exports.app_checkers_step_ai();
-    } else if (checkersMoveIdx < CHECKERS_OPENING_MOVES.length) {
-      const [x, y] = CHECKERS_OPENING_MOVES[checkersMoveIdx++];
-      exports.app_click(x, y);
-    } else {
-      tryRandomCheckersMove();
-    }
+  if (stepIdx < scenarioSteps.length) {
+    executeStep(scenarioSteps[stepIdx++]);
+  }
+  if (exports.app_checkers_ai_pending?.() > 0) {
+    exports.app_checkers_step_ai?.();
   }
 
   if (exports.app_tick) exports.app_tick();

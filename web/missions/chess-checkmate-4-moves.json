@@ -1,0 +1,163 @@
+{
+  "id": "chess-checkmate-4-moves",
+  "name": "Chess - Checkmate in 4 Moves (vs AI Easy 2-Ply)",
+  "description": "Rapid Scholar's Mate checkmate against 2-ply Easy Minimax AI in 4 moves.",
+  "steps": [
+    {
+      "action": "boot",
+      "opts": {
+        "width": 1280,
+        "height": 720
+      },
+      "desc": "Ensure guest VM is initialized at 1280×720"
+    },
+    {
+      "action": "openApp",
+      "slot": "chess",
+      "desc": "Open Classic Chess application"
+    },
+    {
+      "action": "assert",
+      "desc": "Assert active application is Chess (slot 6)",
+      "assertType": "app_selected",
+      "expected": 6
+    },
+    {
+      "action": "click",
+      "x": 912,
+      "y": 610,
+      "desc": "[Action 3] Click Difficulty button"
+    },
+    {
+      "action": "wait",
+      "ms": 150,
+      "desc": "Wait for button state update"
+    },
+    {
+      "action": "click",
+      "x": 912,
+      "y": 610,
+      "desc": "[Action 4] Click Difficulty button"
+    },
+    {
+      "action": "wait",
+      "ms": 150,
+      "desc": "Wait for button state update"
+    },
+    {
+      "action": "clickSquare",
+      "game": "chess",
+      "square": "e2",
+      "x": 452,
+      "y": 559,
+      "desc": "[Action 5] Square e2"
+    },
+    {
+      "action": "wait",
+      "ms": 300,
+      "desc": "Wait for move / AI response"
+    },
+    {
+      "action": "clickSquare",
+      "game": "chess",
+      "square": "e4",
+      "x": 474,
+      "y": 400,
+      "desc": "[Action 6] Square e4"
+    },
+    {
+      "action": "wait",
+      "ms": 300,
+      "desc": "Wait for move / AI response"
+    },
+    {
+      "action": "clickSquare",
+      "game": "chess",
+      "square": "d1",
+      "x": 402,
+      "y": 650,
+      "desc": "[Action 7] Square d1"
+    },
+    {
+      "action": "wait",
+      "ms": 300,
+      "desc": "Wait for move / AI response"
+    },
+    {
+      "action": "clickSquare",
+      "game": "chess",
+      "square": "f3",
+      "x": 549,
+      "y": 488,
+      "desc": "[Action 8] Square f3"
+    },
+    {
+      "action": "wait",
+      "ms": 300,
+      "desc": "Wait for move / AI response"
+    },
+    {
+      "action": "clickSquare",
+      "game": "chess",
+      "square": "f1",
+      "x": 546,
+      "y": 651,
+      "desc": "[Action 9] Square f1"
+    },
+    {
+      "action": "wait",
+      "ms": 300,
+      "desc": "Wait for move / AI response"
+    },
+    {
+      "action": "clickSquare",
+      "game": "chess",
+      "square": "c4",
+      "x": 332,
+      "y": 414,
+      "desc": "[Action 10] Square c4"
+    },
+    {
+      "action": "wait",
+      "ms": 300,
+      "desc": "Wait for move / AI response"
+    },
+    {
+      "action": "clickSquare",
+      "game": "chess",
+      "square": "f3",
+      "x": 559,
+      "y": 481,
+      "desc": "[Action 11] Square f3"
+    },
+    {
+      "action": "wait",
+      "ms": 300,
+      "desc": "Wait for move / AI response"
+    },
+    {
+      "action": "clickSquare",
+      "game": "chess",
+      "square": "f7",
+      "x": 541,
+      "y": 187,
+      "desc": "[Action 12] Square f7"
+    },
+    {
+      "action": "wait",
+      "ms": 300,
+      "desc": "Wait for move / AI response"
+    },
+    {
+      "action": "assert",
+      "desc": "Assert GameStatus is Checkmate (app_chess_status() === 2)",
+      "assertType": "chess_status",
+      "expected": 2
+    },
+    {
+      "action": "snapshot",
+      "label": "Chess - Checkmate in 4 Moves (vs AI Easy 2-Ply)",
+      "desc": "Capture victory snapshot with terminal Checkmate"
+    }
+  ]
+}
