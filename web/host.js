@@ -202,6 +202,13 @@
     }
   }
 
+  function openCheckers() {
+    if (!wasm || typeof wasm.app_click !== 'function') return;
+    // Open Home menu (x: 0..44, y: 0..32) and click Checkers tile (slot 4).
+    wasm.app_click(22, 16);
+    wasm.app_click(76, 406);
+  }
+
   function resetAppliance() {
     if (!wasm) return;
     stopLoops();
@@ -211,6 +218,7 @@
     scriptIndex = 0;
     selectedCell = null;
     wasm.app_init(800, 600);
+    openCheckers();
     renderFrame();
     hintEl.textContent = 'Desktop reset. Click or type to interact.';
   }
@@ -221,6 +229,7 @@
     try {
       wasm = await loadWasm();
       wasm.app_init(800, 600);
+      openCheckers();
       ticks = 0;
       frames = 0;
       activeSeat = 0;
