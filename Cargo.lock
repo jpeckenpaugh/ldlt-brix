@@ -3,6 +3,13 @@
 version = 3
 
 [[package]]
+name = "ldlt-brix-arm"
+version = "0.1.0"
+dependencies = [
+ "ldlt-brix-core",
+]
+
+[[package]]
 name = "ldlt-brix-core"
 version = "0.1.0"
 

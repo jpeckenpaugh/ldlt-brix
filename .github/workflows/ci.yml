@@ -31,6 +31,9 @@ jobs:
       - name: Format
         run: cargo fmt --all -- --check
 
+      - name: Fetch dependencies
+        run: cargo fetch --locked
+
       - name: Check workspace
         run: cargo check --workspace --locked --offline
 
