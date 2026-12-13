@@ -3,6 +3,7 @@
   const TICK_HZ = 60;
   const RENDER_HZ = 10;
   const BOARD_CELLS = 8;
+  const TITLE_H = 32;
 
   // Scripted Checkers opening moves for Step / Play demo scenarios.
   const SCENARIOS = {
@@ -40,6 +41,7 @@
   let wasm = null;
   let tickTimer = null;
   let renderTimer = null;
+  let playTimer = null;
   let ticks = 0;
   let frames = 0;
   let activeSeat = 0;
@@ -105,9 +107,33 @@
     updateTelemetry();
   }
 
+  function boardSquareCoords(row, col) {
+    const clientW = canvas.width || 800;
+    const clientH = Math.max((canvas.height || 600) - TITLE_H, 1);
+    const maxBoardH = clientH - 44;
+    const maxBoardW = Math.floor((clientW * 3) / 5) - 44;
+    const avail = Math.max(Math.min(maxBoardH, maxBoardW), 200);
+    const maxCell = clientW >= 1440 || clientH >= 900 ? 116 : 74;
+    const cell = Math.max(24, Math.min(Math.floor(avail / BOARD_CELLS), maxCell));
+    const gridPx = BOARD_CELLS * cell;
+    const maxInfo = clientW >= 1440 ? 420 : 360;
+    const infoW = Math.max(200, Math.min(clientW - gridPx - 96, maxInfo));
+    const totalW = gridPx + 48 + infoW;
+    const boardX = Math.max(Math.floor((clientW - totalW) / 2), 16);
+    const boardY = TITLE_H + Math.max(Math.floor((clientH - gridPx) / 2), 12);
+    const x = boardX + col * cell + Math.floor(cell / 2);
+    const y = boardY + row * cell + Math.floor(cell / 2);
+    return [x, y];
+  }
+
   function executeStep(seat, fromRow, fromCol, toRow, toCol) {
     if (!wasm) return;
-    wasm.app_step(seat, fromRow, fromCol, toRow, toCol);
+    if (typeof wasm.app_click === 'function') {
+      const [fx, fy] = boardSquareCoords(fromRow, fromCol);
+      const [tx, ty] = boardSquareCoords(toRow, toCol);
+      wasm.app_click(fx, fy);
+      wasm.app_click(tx, ty);
+    }
     if (scenarioSelect.value === '2p') {
       activeSeat = seat === 0 ? 1 : 0;
     }
@@ -116,6 +142,13 @@
 
   function stepScenario() {
     if (!wasm) return;
+    const script = SCENARIOS[scenarioSelect.value] || SCENARIOS['1p'];
+    if (scriptIndex < script.length) {
+      const [seat, fromRow, fromCol, toRow, toCol] = script[scriptIndex];
+      scriptIndex += 1;
+      executeStep(seat, fromRow, fromCol, toRow, toCol);
+      return;
+    }
     wasm.app_tick();
     ticks += 1;
     renderFrame();
@@ -136,6 +169,16 @@
       renderFrame();
     }, 1000 / RENDER_HZ);
 
+    playTimer = setInterval(() => {
+      const script = SCENARIOS[scenarioSelect.value] || SCENARIOS['1p'];
+      if (scriptIndex < script.length) {
+        stepScenario();
+      } else if (playTimer !== null) {
+        clearInterval(playTimer);
+        playTimer = null;
+      }
+    }, 600);
+
     btnPlay.disabled = true;
     btnPause.disabled = false;
   }
@@ -148,6 +191,10 @@
     if (renderTimer !== null) {
       clearInterval(renderTimer);
       renderTimer = null;
+    }
+    if (playTimer !== null) {
+      clearInterval(playTimer);
+      playTimer = null;
     }
     if (wasm) {
       btnPlay.disabled = false;
