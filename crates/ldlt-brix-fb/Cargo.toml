@@ -1,0 +1,13 @@
+[package]
+name = "ldlt-brix-fb"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+license = "MIT"
+description = "Minimal no_std RGBA8888 software framebuffer for Lodolite Brix"
+
+[lib]
+name = "ldlt_brix_fb"
+path = "src/lib.rs"
+
+[dependencies]

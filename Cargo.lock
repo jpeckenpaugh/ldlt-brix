@@ -5,3 +5,15 @@ version = 3
 [[package]]
 name = "ldlt-brix-core"
 version = "0.1.0"
+
+[[package]]
+name = "ldlt-brix-fb"
+version = "0.1.0"
+
+[[package]]
+name = "ldlt-brix-web"
+version = "0.1.0"
+dependencies = [
+ "ldlt-brix-core",
+ "ldlt-brix-fb",
+]

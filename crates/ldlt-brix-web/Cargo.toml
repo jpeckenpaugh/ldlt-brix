@@ -1,0 +1,16 @@
+[package]
+name = "ldlt-brix-web"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+license = "MIT"
+description = "WASM C-ABI Checkers appliance for Lodolite Brix"
+
+[lib]
+name = "ldlt_brix_web"
+crate-type = ["cdylib", "rlib"]
+path = "src/lib.rs"
+
+[dependencies]
+ldlt-brix-core = { path = "../ldlt-brix-core" }
+ldlt-brix-fb = { path = "../ldlt-brix-fb" }
