@@ -214,6 +214,12 @@ function resolveVm(targetVm, forBoot = false) {
   if (t === 'p2' || t === 'seat2' || t === 'seat-2' || t === 'vm-02' || t === 'vm2') {
     return vms[1] || null;
   }
+  if (t === 'p3' || t === 'seat3' || t === 'seat-3' || t === 'vm-03' || t === 'vm3') {
+    return vms[2] || null;
+  }
+  if (t === 'p4' || t === 'seat4' || t === 'seat-4' || t === 'vm-04' || t === 'vm4') {
+    return vms[3] || null;
+  }
   return vms.find((v) => v.name.toLowerCase() === t) || (forBoot ? null : vms[0] || null);
 }
 
@@ -266,6 +272,21 @@ function relayMoves(sourceVm) {
       for (const peer of vms) {
         if (peer !== sourceVm && peer.mpMatchId === sourceVm.mpMatchId && peer.exports?.app_checkers_apply_rx) {
           peer.exports.app_checkers_apply_rx(seq, sourceVm.mpSeat, 1, lo, hi);
+        }
+      }
+    }
+  } else if (sourceVm.mpGame === 'mines' && sourceVm.exports.app_mines_tx_pending && sourceVm.exports.app_mines_take_tx) {
+    while (sourceVm.exports.app_mines_tx_pending() > 0) {
+      const packed = sourceVm.exports.app_mines_take_tx() >>> 0;
+      const action = packed & 0xff;
+      const cell = (packed >>> 8) & 0xff;
+      const seat = ((packed >>> 16) & 0xff) || sourceVm.mpSeat || 1;
+      const maxStrikes = ((packed >>> 24) & 0xff) || 1;
+      const seed = sourceVm.exports.app_mines_seed ? (sourceVm.exports.app_mines_seed() >>> 0) : 42;
+      const seq = sourceVm.exports.app_mines_seq ? (sourceVm.exports.app_mines_seq() >>> 0) : 1;
+      for (const peer of vms) {
+        if (peer !== sourceVm && peer.mpMatchId === sourceVm.mpMatchId && peer.exports?.app_mines_apply_rx) {
+          peer.exports.app_mines_apply_rx(seq, seat, action, cell, seed, maxStrikes);
         }
       }
     }
@@ -354,6 +375,12 @@ async function executeStep(s) {
     case 'assert': {
       const type = s.assertType;
       if (!type) break;
+      if (type === 'mines_p1_score_gt' || type === 'mines_p2_score_gt') {
+        const fn = type === 'mines_p1_score_gt' ? exports.app_mines_p1_score : exports.app_mines_p2_score;
+        const actual = typeof fn === 'function' ? fn() : 0;
+        recordAssert(actual > s.expected, s.desc ?? type, `expected > ${s.expected}, got ${actual}`);
+        break;
+      }
       const isNot = type.endsWith('_not');
       const fnName = isNot ? type.slice(0, -4) : type;
       const fn = exports[fnName] || exports[`app_${fnName}`];
@@ -399,6 +426,7 @@ async function executeStep(s) {
         clickY = titleH + boardY + row * (cell + gap) + Math.floor(cell / 2);
       }
       exports.app_click(clickX, clickY);
+      relayMoves(vm);
       break;
     }
     case 'clickSquare': {
