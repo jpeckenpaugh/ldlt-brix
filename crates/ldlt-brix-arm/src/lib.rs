@@ -2,11 +2,12 @@
 #![forbid(unsafe_code)]
 #![deny(missing_docs)]
 
-//! Deterministic `#![no_std]` ARM instruction/cycle budget adapter for Lodolite Brix.
+//! Instruction-budget [`Appliance`] prototype for Lodolite Brix.
 //!
-//! Models an ARMv7-A execution step as an explicit instruction/cycle budget with a
+//! Models an execution step as an explicit instruction/cycle budget with a
 //! documented observation boundary (cycle count, program counter, and UART input digest),
-//! without live host-share side effects.
+//! without live host-share side effects. This prototype is not yet connected to
+//! `ldlt-arm-core` CPU execution.
 
 use ldlt_brix_core::{
     Appliance, CanonicalHasher, Capabilities, Event, Fault, InitConfig, StateDigest,

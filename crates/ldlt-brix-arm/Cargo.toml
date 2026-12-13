@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 license = "MIT"
 publish = false
-description = "Deterministic #![no_std] ARM instruction/cycle budget adapter for Lodolite Brix."
+description = "Instruction-budget Appliance prototype for Lodolite Brix (not yet connected to ldlt-arm-core CPU execution)."
 
 [dependencies]
 ldlt-brix-core = { path = "../ldlt-brix-core" }
