@@ -142,6 +142,41 @@ async function boot() {
   openScenario(scenarioEl.value);
 }
 
+function tryRandomCheckersMove() {
+  if (!exports?.app_state_digest) return false;
+  const squares = [];
+  for (let r = 0; r < 8; r++) {
+    for (let c = 0; c < 8; c++) {
+      if ((r + c) % 2 === 1) squares.push([r, c]);
+    }
+  }
+  for (let i = squares.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [squares[i], squares[j]] = [squares[j], squares[i]];
+  }
+
+  const dirs = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
+  const before = exports.app_state_digest();
+
+  for (const [r, c] of squares) {
+    const [sx, sy] = boardSquareCoords(r, c);
+    for (const dist of [2, 1]) {
+      for (const [dr, dc] of dirs) {
+        const nr = r + dr * dist;
+        const nc = c + dc * dist;
+        if (nr < 0 || nr >= 8 || nc < 0 || nc >= 8) continue;
+        const [dx, dy] = boardSquareCoords(nr, nc);
+        exports.app_click(sx, sy);
+        exports.app_click(dx, dy);
+        if (exports.app_state_digest() !== before) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
 function step() {
   if (!exports) return;
   ticks += 1;
@@ -152,6 +187,8 @@ function step() {
     } else if (checkersMoveIdx < CHECKERS_OPENING_MOVES.length) {
       const [x, y] = CHECKERS_OPENING_MOVES[checkersMoveIdx++];
       exports.app_click(x, y);
+    } else {
+      tryRandomCheckersMove();
     }
   }
 
