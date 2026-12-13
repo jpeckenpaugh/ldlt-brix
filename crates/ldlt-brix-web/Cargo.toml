@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 rust-version = "1.70"
 license = "MIT"
-description = "WASM C-ABI Checkers appliance for Lodolite Brix"
+description = "WASM C-ABI Desktop appliance for Lodolite Brix"
 
 [lib]
 name = "ldlt_brix_web"
@@ -13,4 +13,4 @@ path = "src/lib.rs"
 
 [dependencies]
 ldlt-brix-core = { path = "../ldlt-brix-core" }
-ldlt-brix-fb = { path = "../ldlt-brix-fb" }
+ldlt-brix-desktop = { path = "../ldlt-brix-desktop" }

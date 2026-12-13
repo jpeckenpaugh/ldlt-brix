@@ -1,0 +1,17 @@
+[package]
+name = "ldlt-brix-desktop"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+license = "MIT"
+publish = false
+description = "Ported wasm-fb-livive-net/v2 desktop, window manager, themes, and apps"
+
+[features]
+folded-glyphs = []
+
+[dependencies]
+ldlt-mines = "0.1.0"
+ldlt-fiveseven = "0.1.0"
+ldlt-chess = "0.1.0"
+ldlt-checkers = "0.1.0"

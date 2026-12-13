@@ -7,6 +7,16 @@ name = "ldlt-brix-core"
 version = "0.1.0"
 
 [[package]]
+name = "ldlt-brix-desktop"
+version = "0.1.0"
+dependencies = [
+ "ldlt-checkers",
+ "ldlt-chess",
+ "ldlt-fiveseven",
+ "ldlt-mines",
+]
+
+[[package]]
 name = "ldlt-brix-fb"
 version = "0.1.0"
 
@@ -15,5 +25,29 @@ name = "ldlt-brix-web"
 version = "0.1.0"
 dependencies = [
  "ldlt-brix-core",
- "ldlt-brix-fb",
+ "ldlt-brix-desktop",
 ]
+
+[[package]]
+name = "ldlt-checkers"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2b5e71248629bb6683343737c50e44449bff0ceb62cd853988903ca632928e35"
+
+[[package]]
+name = "ldlt-chess"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ce1a682a0c67d0041aba62261f9560d8f234a27950572713652b6c8d370cc05e"
+
+[[package]]
+name = "ldlt-fiveseven"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e00a37077b8e9a525d6a4db4715307db2e8460fa09839a4ce221c18b48dc497e"
+
+[[package]]
+name = "ldlt-mines"
+version = "0.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c59d499c3bb77969d11efb121b49c63f387f3434369e6ee8fe1d123891fb38c1"

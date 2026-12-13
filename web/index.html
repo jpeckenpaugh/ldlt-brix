@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Lodolite Brix &mdash; Appliance Console</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0c0e12;
+      --panel: #151921;
+      --border: #262c38;
+      --text: #e6edf3;
+      --muted: #8b949e;
+      --accent: #3fb950;
+      --accent-dim: #238636;
+      --warn: #d29922;
+      --err: #f85149;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      padding: 24px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+    }
+    .console {
+      width: 100%;
+      max-width: 920px;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 20px;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 12px;
+      margin-bottom: 16px;
+    }
+    header h1 {
+      margin: 0;
+      font-size: 1.1rem;
+      letter-spacing: 0.04em;
+    }
+    .status-pill {
+      font-size: 0.75rem;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: #1f242d;
+      border: 1px solid var(--border);
+      color: var(--muted);
+    }
+    .status-pill.ready {
+      color: var(--accent);
+      border-color: var(--accent-dim);
+    }
+    .workspace {
+      display: grid;
+      grid-template-columns: 1fr 280px;
+      gap: 20px;
+      align-items: start;
+    }
+    @media (max-width: 760px) {
+      .workspace { grid-template-columns: 1fr; }
+    }
+    .viewport {
+      background: #07090c;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 10px;
+    }
+    canvas {
+      width: 100%;
+      max-width: 800px;
+      aspect-ratio: 4 / 3;
+      image-rendering: pixelated;
+      border: 1px solid var(--border);
+      background: #000;
+      cursor: default;
+    }
+    .hint {
+      font-size: 0.75rem;
+      color: var(--muted);
+    }
+    .sidebar {
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .card {
+      background: #0f1319;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 12px;
+    }
+    .card h2 {
+      margin: 0 0 10px 0;
+      font-size: 0.78rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+    }
+    .btn-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    button, select {
+      font-family: inherit;
+      font-size: 0.82rem;
+      background: #1c222b;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 7px 11px;
+      cursor: pointer;
+    }
+    button:hover:not(:disabled) {
+      border-color: #485264;
+      background: #232a35;
+    }
+    button.primary {
+      background: var(--accent-dim);
+      border-color: var(--accent);
+      color: #fff;
+    }
+    button:disabled {
+      opacity: 0.45;
+      cursor: not-allowed;
+    }
+    select {
+      width: 100%;
+    }
+    .telemetry {
+      display: grid;
+      grid-template-columns: auto 1fr;
+      gap: 6px 12px;
+      font-size: 0.8rem;
+    }
+    .telemetry dt { color: var(--muted); }
+    .telemetry dd {
+      margin: 0;
+      text-align: right;
+      word-break: break-all;
+    }
+  </style>
+</head>
+<body>
+  <main class="console">
+    <header>
+      <h1>LODOLITE BRIX // WASM HYPERVISOR</h1>
+      <span id="status-pill" class="status-pill">OFFLINE</span>
+    </header>
+
+    <section class="workspace">
+      <div class="viewport">
+        <canvas id="fb-canvas" width="256" height="256"></canvas>
+        <div id="selection-hint" class="hint">Boot the appliance, then click two squares to move or use Step/Play.</div>
+      </div>
+
+      <aside class="sidebar">
+        <div class="card">
+          <h2>Appliance</h2>
+          <div class="btn-row">
+            <button id="btn-boot" class="primary">Boot</button>
+            <button id="btn-reset" disabled>Reset</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Scenario</h2>
+          <select id="scenario-select">
+            <option value="1p">Single-Player Checkers</option>
+            <option value="2p">2-Player Checkers</option>
+          </select>
+        </div>
+
+        <div class="card">
+          <h2>Execution</h2>
+          <div class="btn-row">
+            <button id="btn-step" disabled>Step</button>
+            <button id="btn-play" disabled>Play</button>
+            <button id="btn-pause" disabled>Pause</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Telemetry</h2>
+          <dl class="telemetry">
+            <dt>Ticks (60Hz)</dt>
+            <dd id="tel-ticks">0</dd>
+            <dt>Frames (10Hz)</dt>
+            <dd id="tel-frames">0</dd>
+            <dt>Active Seat</dt>
+            <dd id="tel-seat">0</dd>
+            <dt>State Digest</dt>
+            <dd id="tel-digest">0x0000000000000000</dd>
+          </dl>
+        </div>
+      </aside>
+    </section>
+  </main>
+
+  <script src="/host.js" defer></script>
+</body>
+</html>
