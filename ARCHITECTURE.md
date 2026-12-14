@@ -19,4 +19,5 @@
    - `ldlt-brix-desktop`: Reference desktop, window manager, themes, and launcher (internal)
    - `ldlt-brix-web`: Wasm exports, linear-memory staging, and ABI compatibility (internal)
    - `ldlt-brix-host`: Session orchestration and native runner (internal)
-   - `ldlt-brix-arm`: Adapter for ARM machine capabilities (internal)
+
+The real ARM/Linux stack lives in the separate [`jpeckenpaugh/ldlt-arm`](https://github.com/jpeckenpaugh/ldlt-arm) repository (`ldlt-arm-linux`, `ldlt-arm-linux-wasm`, `rbrix`).
