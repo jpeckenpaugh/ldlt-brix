@@ -1,3 +1,4 @@
 /target/
 **/target/
+/web/ldlt_brix_web.wasm
 .DS_Store
