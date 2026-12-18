@@ -802,7 +802,8 @@ impl WmState {
         let layout = WmLayout::new(fb.w);
         let r = layout.dropdown_rect(MenuId::Home, items.len(), fb.w);
 
-        fb.shade(r.x - 6, r.y - 6, r.w + 12, r.h + 12, 80);
+        // The opaque panel covers the entire shadow rectangle; only the panel
+        // and border are visible.
         fb.fill(r.x - 6, r.y - 6, r.w + 12, r.h + 12, t::SURFACE);
         fb.border(r.x - 6, r.y - 6, r.w + 12, r.h + 12, 2, t::ACCENT);
 

@@ -1,9 +1,10 @@
-//! Wire contract between the Linux guest runner and the host 9P bridge.
+//! Wire contract between the Linux guest runner and the virtual GPU display
+//! window's input ring.
 //!
-//! `.brix-input` yields one 16-byte little-endian record per read:
+//! Each 16-byte little-endian record has this layout:
 //!
-//! | bytes  | field                                      |
-//! |--------|--------------------------------------------|
+//! | Byte(s) | Meaning |
+//! |---------|---------|
 //! | 0      | kind: 1=key, 2=pointer move, 3=click, 4=leave |
 //! | 1      | modifier bitmask (Shift=1, Ctrl=2, Alt=4, Meta=8) |
 //! | 2..=3  | i16 Brix key/button code (little endian)   |

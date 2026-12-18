@@ -1,10 +1,25 @@
 # Lodolite Brix (`ldlt-brix`)
 
-Deterministic computational appliances, Rust `#![no_std]` state machines, framebuffer interfaces, and reproducible execution across native and WebAssembly hosts.
+**Lodolite Brix** is the deterministic appliance web app at
+<https://brix.lodolite.studio/>. It includes 2p and 4p gaming scenarios,
+multi-display missions, and the browser runtime in `web/`.
+
+**Brix on Linux** (`crates/ldlt-brix-linux`) is an experiment and subset/build
+of Brix for the Linux guest; it is **not** a replacement for Lodolite Brix. The
+full Brix appliance, with its 2p and 4p gaming scenarios, remains
+<https://brix.lodolite.studio/>.
+
+Deterministic computational appliances, Rust `#![no_std]` state machines,
+framebuffer interfaces, and reproducible execution across native and WebAssembly
+hosts.
 
 ## Workspace Crates
 
 - `crates/ldlt-brix-core` (`ldlt-brix-core`) — `#![no_std]` minimum common contract for deterministic computational appliances: lifecycle, explicit actions, logical ticks, observation events, typed faults, optional capabilities, and canonical state digests.
+- `crates/ldlt-brix-fb` (`ldlt-brix-fb`) — minimal `no_std` RGBA8888 software framebuffer.
+- `crates/ldlt-brix-desktop` (`ldlt-brix-desktop`) — desktop, window manager, themes, apps, and game frontends (internal crate).
+- `crates/ldlt-brix-web` (`ldlt-brix-web`) — wasm32 C-ABI appliance host for <https://brix.lodolite.studio/> (internal crate).
+- `crates/ldlt-brix-linux` (`ldlt-brix-linux`) — experimental Brix-on-Linux guest runner and virtual-GPU bridge (internal subset build; not a replacement for Lodolite Brix).
 
 ## Verification
 
@@ -19,7 +34,7 @@ cargo doc --workspace --no-deps --locked
 
 ## Web Development
 
-The browser desktop lives in `web/`. Build the WASM appliance and serve `web/` as the document root:
+The browser desktop and missions (including the 2p and 4p gaming scenarios) live in `web/`. Build the WASM appliance and serve `web/` as the document root:
 
 ```sh
 sh web/build.sh    # build ldlt-brix-web for wasm32-unknown-unknown

@@ -552,7 +552,11 @@ fn draw_text_glyph(
                 }
                 let px = x + col - 1 - trim + shear_dx;
                 let py = y + row;
-                fb.blend(px, py, 1 + bold_extra, 1, color, level as u32);
+                if bold_extra == 0 {
+                    fb.blend_px_resolved(px, py, color, level as u32);
+                } else {
+                    fb.blend_resolved(px, py, 1 + bold_extra, 1, color, level as u32);
+                }
             }
         }
     } else if mode == RenderMode::Smooth && scale > 8 {
@@ -576,7 +580,11 @@ fn draw_text_glyph(
                 }
                 let px = x + col - 1 - trim + shear_dx;
                 let py = y + row;
-                fb.blend(px, py, 1 + bold_extra, 1, color, level as u32);
+                if bold_extra == 0 {
+                    fb.blend_px_resolved(px, py, color, level as u32);
+                } else {
+                    fb.blend_resolved(px, py, 1 + bold_extra, 1, color, level as u32);
+                }
             }
         }
     } else {

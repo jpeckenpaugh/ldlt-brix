@@ -1,35 +1,37 @@
-//! Guest Linux runner for the Lodolite Brix desktop appliance.
+//! Guest Linux runner for Brix on Linux, a subset/build of Lodolite Brix
+//! (not a replacement for the full web appliance at brix.lodolite.studio).
 //!
-//! The guest kernel has no display/input driver stack yet, so this runner uses
-//! the existing virtio-9P share mounted at `/mnt/share` as a simple bridge:
+//! The guest maps the virtual GPU display window through `/dev/mem`, renders
+//! the 800x600 desktop directly into its VRAM, bumps the frame commit
+//! sequence, and polls the device's host-to-guest input ring. The 9P share at
+//! `/mnt/share` is only an artifact/files mount; it is not a framebuffer bus.
 //!
-//! - polls one 16-byte input record at a time from `.brix-input` (pread at
-//!   offset 0, so it stays fresh under `cache=none`);
-//! - renders the 800x600 desktop in memory with `ldlt-brix-desktop`;
-//! - writes the full RGBA8888 frame to `.brix-fb` only when `app_fb_hash()`
-//!   changes.
+//! The JS hypervisor owns presentation: it reads the VRAM pointer exported by
+//! the wasm machine and blits changed frames to `<canvas>` at a 10 fps target.
 //!
-//! The host side is the `BrixFs` layer in `ldlt-arm-linux-wasm`.
+//! `mod gpu` defines the device window layout; `mod protocol` decodes the
+//! 16-byte input ring records.
 
+mod gpu;
 mod protocol;
 
+use gpu::Gpu;
 use ldlt_brix_desktop::{
-    app_click, app_fb_hash, app_framebuffer, app_height, app_init, app_key_mods, app_pointer_leave,
-    app_pointer_move, app_render, app_width,
+    app_checkers_ai_pending, app_checkers_step_ai, app_chess_ai_pending, app_chess_step_ai,
+    app_click, app_height, app_init, app_key_mods, app_pointer_leave, app_pointer_move, app_render,
+    app_set_framebuffer, app_width,
 };
-use protocol::{decode_input_record, dispatch_input, result_changed, InputSink, RECORD_LEN};
-use std::fs::{File, OpenOptions};
-use std::io;
-use std::os::unix::fs::FileExt;
+use protocol::{decode_input_record, dispatch_input, result_changed, InputSink};
 use std::thread;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 const WIDTH: i32 = 800;
 const HEIGHT: i32 = 600;
-const FB_PATH: &str = "/mnt/share/.brix-fb";
-const INPUT_PATH: &str = "/mnt/share/.brix-input";
 const POLL_INTERVAL: Duration = Duration::from_millis(16);
-const FB_RETRY_INTERVAL: Duration = Duration::from_millis(250);
+/// Keep the human move visible before the AI replies. The delay is measured
+/// against the JS hypervisor's wall clock (`host_ms`), because the emulated
+/// guest clock runs much faster than real time.
+const AI_REPLY_DELAY_MS: u32 = 260;
 
 struct DesktopSink;
 
@@ -51,159 +53,78 @@ impl InputSink for DesktopSink {
     }
 }
 
-fn open_output() -> Option<File> {
-    OpenOptions::new().write(true).open(FB_PATH).ok()
-}
-
-fn open_input() -> Option<File> {
-    OpenOptions::new().read(true).open(INPUT_PATH).ok()
-}
-
-fn read_input_record(file: &File) -> io::Result<Option<[u8; RECORD_LEN]>> {
-    let mut buf = [0u8; RECORD_LEN];
-    let n = file.read_at(&mut buf, 0)?;
-    if n == RECORD_LEN {
-        Ok(Some(buf))
-    } else {
-        Ok(None)
-    }
-}
-
-/// Write `buf` starting at offset 0, retrying interrupted and short writes.
-fn write_all_at_zero(file: &File, mut buf: &[u8]) -> io::Result<()> {
-    let mut offset: u64 = 0;
-    while !buf.is_empty() {
-        match file.write_at(buf, offset) {
-            Ok(0) => {
-                return Err(io::Error::new(
-                    io::ErrorKind::WriteZero,
-                    "short write to framebuffer file",
-                ))
-            }
-            Ok(n) => {
-                offset += n as u64;
-                buf = &buf[n..];
-            }
-            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
-            Err(e) => return Err(e),
-        }
-    }
-    Ok(())
-}
-
-fn write_framebuffer(file: &File) -> io::Result<()> {
-    let w = app_width();
-    let h = app_height();
-    if w <= 0 || h <= 0 {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "invalid desktop dimensions",
-        ));
-    }
-    let len = (w as usize)
-        .checked_mul(h as usize)
-        .and_then(|n| n.checked_mul(4))
-        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "framebuffer too large"))?;
-    let ptr = app_framebuffer();
-    if ptr.is_null() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "null desktop framebuffer",
-        ));
-    }
-    // The desktop owns the pixels; the slice is only live for this write and
-    // no desktop function is called while it is borrowed.
-    let bytes = unsafe { std::slice::from_raw_parts(ptr, len) };
-    write_all_at_zero(file, bytes)
-}
-
 fn main() {
+    let gpu = match Gpu::open() {
+        Ok(gpu) => gpu,
+        Err(err) => {
+            eprintln!("brix: virtual GPU display unavailable: {err}");
+            std::process::exit(1);
+        }
+    };
+
+    // Render directly into the virtual GPU VRAM so a frame needs no copy to a
+    // 9P file or separate host framebuffer.
+    app_set_framebuffer(gpu.framebuffer_ptr());
     if app_init(WIDTH, HEIGHT) != 1 || app_width() != WIDTH || app_height() != HEIGHT {
         eprintln!("brix: desktop init failed");
         std::process::exit(1);
     }
-    // app_init already renders, but call app_render explicitly so the initial
-    // frame is always presented even if that ever changes.
+    // app_init already renders; call app_render explicitly so the initial
+    // frame is always committed even if that ever changes.
     app_render();
+    gpu.commit();
 
-    let mut fb_file: Option<File> = None;
-    let mut input_file: Option<File> = None;
     let mut sink = DesktopSink;
-    let mut last_written_hash: Option<u32> = None;
-    let mut pending_hash: Option<u32> = Some(app_fb_hash());
-    let mut fb_error_logged = false;
-    let mut fb_retry_at = Instant::now();
-    let mut input_open_error_logged = false;
-    let mut input_read_error_logged = false;
-
+    let mut ai_wait_start: Option<u32> = None;
     loop {
-        if input_file.is_none() {
-            input_file = open_input();
-            if input_file.is_none() && !input_open_error_logged {
-                eprintln!("brix: waiting for {INPUT_PATH}");
-                input_open_error_logged = true;
-            }
-        }
-
-        if let Some(file) = input_file.as_ref() {
-            match read_input_record(file) {
-                Ok(maybe_record) => {
-                    input_read_error_logged = false;
-                    if let Some(rec) = maybe_record {
-                        if let Some(event) = decode_input_record(&rec) {
-                            if dispatch_input(event, &mut sink) {
-                                let hash = app_fb_hash();
-                                pending_hash = if last_written_hash == Some(hash) {
-                                    None
-                                } else {
-                                    Some(hash)
-                                };
-                            }
-                        }
-                    }
-                }
-                Err(e) => {
-                    if !input_read_error_logged {
-                        eprintln!("brix: input read error: {e}");
-                        input_read_error_logged = true;
-                    }
-                    // Drop the handle and retry opening on the next poll.
-                    input_file = None;
+        let mut changed = false;
+        // Drain a bounded batch of queued events. Each changed desktop call
+        // has already repainted VRAM; commit once after the batch so the
+        // player's move is presented on its own frame.
+        for _ in 0..16 {
+            let Some(record) = gpu.poll_input() else {
+                break;
+            };
+            if let Some(event) = decode_input_record(&record) {
+                if dispatch_input(event, &mut sink) {
+                    changed = true;
                 }
             }
         }
+        if changed {
+            gpu.commit();
+        }
 
-        if let Some(hash) = pending_hash {
-            if Instant::now() >= fb_retry_at {
-                if fb_file.is_none() {
-                    fb_file = open_output();
+        // The desktop is a host-paced state machine: game AI turns only
+        // advance when the host calls the pending step entry point. Wait a
+        // short visible interval against host wall time so the player's move
+        // renders before the AI reply instead of collapsing into one frame.
+        let checkers_pending = app_checkers_ai_pending() > 0;
+        let chess_pending = app_chess_ai_pending() > 0;
+        if checkers_pending || chess_pending {
+            let now = gpu.host_time_ms();
+            let due = match ai_wait_start {
+                Some(start) => now.wrapping_sub(start) >= AI_REPLY_DELAY_MS,
+                None => {
+                    ai_wait_start = Some(now);
+                    false
                 }
-                match fb_file.as_ref() {
-                    Some(file) => match write_framebuffer(file) {
-                        Ok(()) => {
-                            pending_hash = None;
-                            last_written_hash = Some(hash);
-                            fb_error_logged = false;
-                        }
-                        Err(e) => {
-                            if !fb_error_logged {
-                                eprintln!("brix: framebuffer write error: {e}");
-                                fb_error_logged = true;
-                            }
-                            // Reopen on a later poll and retry the full frame.
-                            fb_file = None;
-                            fb_retry_at = Instant::now() + FB_RETRY_INTERVAL;
-                        }
-                    },
-                    None => {
-                        if !fb_error_logged {
-                            eprintln!("brix: waiting for {FB_PATH}");
-                            fb_error_logged = true;
-                        }
-                        fb_retry_at = Instant::now() + FB_RETRY_INTERVAL;
-                    }
+            };
+            if due {
+                ai_wait_start = None;
+                let mut moved = false;
+                if checkers_pending && app_checkers_step_ai() > 0 {
+                    moved = true;
+                }
+                if chess_pending && app_chess_step_ai() > 0 {
+                    moved = true;
+                }
+                if moved {
+                    gpu.commit();
                 }
             }
+        } else {
+            ai_wait_start = None;
         }
 
         thread::sleep(POLL_INTERVAL);

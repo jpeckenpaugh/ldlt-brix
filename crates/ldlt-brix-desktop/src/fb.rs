@@ -17,6 +17,14 @@ pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> u32 {
     ((a as u32) << 24) | ((b as u32) << 16) | ((g as u32) << 8) | (r as u32)
 }
 
+/// Exact `x / 255` for the blend numerator range (`0..=65152`). On the ARM
+/// guest LLVM emits a software `__aeabi_uidiv` call for the literal `/ 255`;
+/// this shift-add form is a few instructions and keeps per-pixel blending cheap.
+#[inline]
+const fn div255(x: u32) -> u32 {
+    (x + 1 + (x >> 8)) >> 8
+}
+
 #[inline]
 pub const fn rgb(r: u8, g: u8, b: u8) -> u32 {
     rgba(r, g, b, 255)
@@ -59,6 +67,7 @@ impl<'a> Framebuffer<'a> {
         self.fill(0, 0, self.w, self.h, color);
     }
 
+    #[inline]
     pub fn fill(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32) {
         if w <= 0 || h <= 0 {
             return;
@@ -71,10 +80,25 @@ impl<'a> Framebuffer<'a> {
         if x0 >= x1 || y0 >= y1 {
             return;
         }
+        let run = (x1 - x0) as usize;
+        let stride = self.stride;
+        let px = self.px.as_mut_ptr();
         for row in y0..y1 {
-            let base = (row as usize) * self.stride;
-            let slice = &mut self.px[base + (x0 as usize)..base + (x1 as usize)];
-            slice.fill(color);
+            let start = unsafe { px.add((row as usize) * stride + x0 as usize) };
+            let mut i = 0;
+            while i + 4 <= run {
+                unsafe {
+                    start.add(i).write(color);
+                    start.add(i + 1).write(color);
+                    start.add(i + 2).write(color);
+                    start.add(i + 3).write(color);
+                }
+                i += 4;
+            }
+            while i < run {
+                unsafe { start.add(i).write(color) };
+                i += 1;
+            }
         }
     }
 
@@ -90,6 +114,7 @@ impl<'a> Framebuffer<'a> {
     }
 
     /// Multiply RGB channels in region by `shade / 255` (0..=255), leaving alpha=255.
+    #[inline]
     pub fn shade(&mut self, x: i32, y: i32, w: i32, h: i32, shade: u32) {
         if w <= 0 || h <= 0 {
             return;
@@ -102,26 +127,82 @@ impl<'a> Framebuffer<'a> {
             return;
         }
         let s = shade.min(255);
+        let run = (x1 - x0) as usize;
+        let stride = self.stride;
+        let px = self.px.as_mut_ptr();
         for row in y0..y1 {
-            let base = (row as usize) * self.stride;
-            for col in (x0 as usize)..(x1 as usize) {
-                let p = self.px[base + col];
-                let r = ((p & 0xff) * s) >> 8;
-                let g = (((p >> 8) & 0xff) * s) >> 8;
-                let b = (((p >> 16) & 0xff) * s) >> 8;
-                self.px[base + col] = 0xff00_0000 | (b << 16) | (g << 8) | r;
+            let start = unsafe { px.add((row as usize) * stride + x0 as usize) };
+            for i in 0..run {
+                let ptr = unsafe { start.add(i) };
+                let p = unsafe { ptr.read() };
+                let out = if s == 64 {
+                    0xff00_0000 | ((p & 0x00fc_fcfc) >> 2)
+                } else if s == 128 {
+                    0xff00_0000 | ((p & 0x00fe_fefe) >> 1)
+                } else if s == 0 {
+                    0xff00_0000
+                } else {
+                    // Two 16-bit lanes for R/B: no byte carry between lanes,
+                    // and mask after >>8 keeps each channel in its lane.
+                    let rb = (((p & 0x00ff_00ff) * s) >> 8) & 0x00ff_00ff;
+                    let g = ((((p >> 8) & 0xff) * s) >> 8) << 8;
+                    0xff00_0000 | rb | g
+                };
+                unsafe { ptr.write(out) };
             }
         }
     }
 
     /// Blend `color` over the region with coverage `alpha` (0 = untouched, 255 = opaque fill).
     /// Used for 2-bit (4-step) icon glyphs and box-filtered downscaling.
+    #[inline]
     pub fn blend(&mut self, x: i32, y: i32, w: i32, h: i32, color: u32, alpha: u32) {
+        let color = theme::resolve(color);
+        self.blend_resolved(x, y, w, h, color, alpha);
+    }
+
+    /// Single-pixel blend of an already-resolved color. Text masks and icon
+    /// pixels call this per lit sample; keeping it tiny and inlined avoids
+    /// region-clipping setup on every glyph pixel.
+    #[inline(always)]
+    pub(crate) fn blend_px_resolved(&mut self, x: i32, y: i32, color: u32, alpha: u32) {
+        let a = alpha.min(255);
+        if a == 0 || x < 0 || y < 0 || x >= self.w || y >= self.h {
+            return;
+        }
+        let offset = (y as usize) * self.stride + x as usize;
+        let ptr = unsafe { self.px.as_mut_ptr().add(offset) };
+        if a == 255 {
+            unsafe { ptr.write(color) };
+            return;
+        }
+        let inv = 255 - a;
+        let p = unsafe { ptr.read() };
+        let cr = color & 0xff;
+        let cg = (color >> 8) & 0xff;
+        let cb = (color >> 16) & 0xff;
+        let r = div255((p & 0xff) * inv + cr * a + 127);
+        let g = div255(((p >> 8) & 0xff) * inv + cg * a + 127);
+        let b = div255(((p >> 16) & 0xff) * inv + cb * a + 127);
+        unsafe { ptr.write(0xff00_0000 | (b << 16) | (g << 8) | r) };
+    }
+
+    /// Blend an already-resolved RGBA color. Text and icon blitters resolve the
+    /// token once per string/glyph instead of once per pixel.
+    #[inline]
+    pub(crate) fn blend_resolved(
+        &mut self,
+        x: i32,
+        y: i32,
+        w: i32,
+        h: i32,
+        color: u32,
+        alpha: u32,
+    ) {
         let a = alpha.min(255);
         if a == 0 {
             return;
         }
-        let color = theme::resolve(color);
         if a == 255 {
             self.fill(x, y, w, h, color);
             return;
@@ -138,14 +219,18 @@ impl<'a> Framebuffer<'a> {
         }
         let inv = 255 - a;
         let (cr, cg, cb) = (color & 0xff, (color >> 8) & 0xff, (color >> 16) & 0xff);
+        let stride = self.stride;
+        let px = self.px.as_mut_ptr();
+        let run = (x1 - x0) as usize;
         for row in y0..y1 {
-            let base = (row as usize) * self.stride;
-            for col in (x0 as usize)..(x1 as usize) {
-                let p = self.px[base + col];
-                let r = ((p & 0xff) * inv + cr * a + 127) / 255;
-                let g = (((p >> 8) & 0xff) * inv + cg * a + 127) / 255;
-                let b = (((p >> 16) & 0xff) * inv + cb * a + 127) / 255;
-                self.px[base + col] = 0xff00_0000 | (b << 16) | (g << 8) | r;
+            let start = unsafe { px.add((row as usize) * stride + x0 as usize) };
+            for i in 0..run {
+                let ptr = unsafe { start.add(i) };
+                let p = unsafe { ptr.read() };
+                let r = div255((p & 0xff) * inv + cr * a + 127);
+                let g = div255(((p >> 8) & 0xff) * inv + cg * a + 127);
+                let b = div255(((p >> 16) & 0xff) * inv + cb * a + 127);
+                unsafe { ptr.write(0xff00_0000 | (b << 16) | (g << 8) | r) };
             }
         }
     }

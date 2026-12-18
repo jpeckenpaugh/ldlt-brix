@@ -1,15 +1,24 @@
 # ldlt-brix-linux
 
-Guest Linux userspace runner for the Lodolite Brix framebuffer appliance.
+Experimental Linux guest userspace runner for **Brix on Linux**, a subset/build
+of [Lodolite Brix](https://brix.lodolite.studio/). It is not a replacement for
+the full Lodolite Brix web appliance, which includes its 2p and 4p gaming
+scenarios and lives at <https://brix.lodolite.studio/>.
 
 It links `ldlt-brix-desktop` directly, initializes an 800x600 framebuffer, and
-bridges input/output through two virtual files on the existing 9P share mounted
-at `/mnt/share`:
+maps the virtual GPU device window through `/dev/mem` at physical
+`0x10020000` (creating the `/dev/mem` node with `mknod` when the initramfs has
+none). The 9P share at `/mnt/share` is only an artifact/files mount; nothing in
+this runner reads or writes a framebuffer file there.
 
-- `/mnt/share/.brix-fb`: write the full 800x600 RGBA8888 frame (`800*600*4`
-  bytes, offset 0) whenever `app_fb_hash()` changes.
-- `/mnt/share/.brix-input`: `pread` one 16-byte little-endian input record at
-  offset 0 every ~16 ms. All-zero records, short reads, and errors are ignored.
+- The desktop renders directly into the device VRAM at offset `0x2000`
+  (800x600 RGBA8888, stride 3200).
+- After a changed frame the runner increments the guest commit sequence at
+  device offset `0x20`; the JS hypervisor presents that frame to `<canvas>`
+  at its 10 fps target.
+- The runner polls 16-byte input records from the device input ring (guest
+  `head` at `0x0100`, host `tail` at `0x0104`, 64 records starting at
+  `0x0200`) roughly every 16 ms. An empty ring reads as no events.
 
 Input record layout:
 
@@ -28,6 +37,9 @@ Brix key codes are the integer namespace from `web/host.js` `KEY_CODES`
 PageUp=34, PageDown=35, Home=41, End=42, c=43, m=44, ArrowUp=50,
 ArrowDown=51, F9=60, F10=61, F5=62, o=63, d=64).
 
+The device window header and layout are documented in
+`ldlt-arm/web/linux/README.md`.
+
 ## Build
 
 ```sh
@@ -43,8 +55,15 @@ for an ARMv7 build). The build script points Cargo at `rust-lld` with
 ARM EABI5 statically linked soft-float executable that runs on the committed
 5.15 BusyBox initramfs without an ARM sysroot.
 
-The guest init script is expected to mount `/mnt/share` with `cache=none` and
-start `brix` in the background while BusyBox remains on `ttyAMA0`.
+The guest init script starts `brix` after mounting `/mnt/share` while the
+serial terminal on `ttyAMA0` loads the Lodolite System Manager from
+`/mnt/share/lodolite-loader` (with the BusyBox shell available via `S` and as
+a fallback). The 9P mount is an ordinary artifact/files share and needs no
+special cache option for the display path. The Brix-variant initramfs archives
+`initramfs-<kernel>.cpio.gz` for all five kernels (2.6, 3.19, 4.19, 5.15, and
+6.19) in `ldlt-arm/web/linux/` launch this runner. The corresponding
+`initramfs-<kernel>-generic.cpio.gz` builds intentionally do not include or
+launch Brix or the System Manager.
 
 ## Tests
 

@@ -54,7 +54,12 @@ pub fn panel(fb: &mut Framebuffer, r: Rect, bg: u32, border: u32) {
 /// Shared left-dock tile frame: shadow, surface, active accent border and the
 /// four-pixel accent stripe. Apps draw only their icon and labels on top.
 pub fn dock_tile(fb: &mut Framebuffer, r: Rect, active: bool) {
-    fb.shade(r.x - 4, r.y - 4, r.w + 8, r.h + 8, 64);
+    // The opaque tile covers the centre of the shadow rectangle; shade only
+    // the visible 4-pixel rim to avoid blending the whole tile twice.
+    fb.shade(r.x - 4, r.y - 4, r.w + 8, 4, 64);
+    fb.shade(r.x - 4, r.y + r.h, r.w + 8, 4, 64);
+    fb.shade(r.x - 4, r.y, 4, r.h, 64);
+    fb.shade(r.x + r.w, r.y, 4, r.h, 64);
     fb.fill(
         r.x,
         r.y,

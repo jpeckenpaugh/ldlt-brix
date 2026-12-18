@@ -13,7 +13,7 @@
 2. `ldlt-brix-fb` (when independently usable)
 3. `ldlt-brix-direct` (after native and Wasm parity)
 
-Internal crates (`ldlt-brix-desktop`, `ldlt-brix-web`, `ldlt-brix-host`) are marked `publish = false`.
+Internal crates (`ldlt-brix-desktop`, `ldlt-brix-web`, `ldlt-brix-linux`, future `ldlt-brix-host`) are marked `publish = false`.
 
 ## Pre-Release Gates
 

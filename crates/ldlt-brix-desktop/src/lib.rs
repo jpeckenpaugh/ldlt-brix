@@ -77,6 +77,10 @@ pub(crate) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 static mut PIXELS: [u32; FB_PIXELS] = [0; FB_PIXELS];
 #[cfg(not(target_arch = "wasm32"))]
 static mut STAGING: [u32; FB_PIXELS] = [0; FB_PIXELS];
+/// Optional caller-supplied framebuffer (used by the Linux runner's mapped
+/// virtual GPU VRAM). Null restores the built-in [`PIXELS`] backing store.
+#[cfg(not(target_arch = "wasm32"))]
+static mut EXTERNAL_FB: *mut u32 = core::ptr::null_mut();
 
 static GUEST: GuestMemory = GuestMemory {
     #[cfg(not(target_arch = "wasm32"))]
@@ -163,7 +167,12 @@ unsafe fn context_staging_base_ptr() -> *mut u8 {
 #[cfg(not(target_arch = "wasm32"))]
 #[inline]
 unsafe fn fb_base_ptr() -> *mut u32 {
-    core::ptr::addr_of_mut!(PIXELS).cast::<u32>()
+    let external = *core::ptr::addr_of!(EXTERNAL_FB);
+    if !external.is_null() {
+        external
+    } else {
+        core::ptr::addr_of_mut!(PIXELS).cast::<u32>()
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -636,6 +645,19 @@ pub extern "C" fn app_active_page() -> i32 {
 #[no_mangle]
 pub extern "C" fn app_framebuffer() -> *const u8 {
     unsafe { fb_base_ptr() as *const u8 }
+}
+
+/// Select a caller-owned, 4-byte-aligned framebuffer for subsequent renders,
+/// or pass null to use the built-in buffer again. The buffer must hold at
+/// least `app_width() * app_height()` `u32` RGBA8888 pixels.
+#[no_mangle]
+pub extern "C" fn app_set_framebuffer(ptr: *mut u8) {
+    #[cfg(not(target_arch = "wasm32"))]
+    unsafe {
+        *core::ptr::addr_of_mut!(EXTERNAL_FB) = ptr.cast::<u32>();
+    }
+    #[cfg(target_arch = "wasm32")]
+    let _ = ptr;
 }
 
 #[no_mangle]

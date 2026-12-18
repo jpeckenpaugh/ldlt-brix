@@ -136,13 +136,19 @@ pub fn draw_icon_index(fb: &mut Framebuffer, x: i32, y: i32, index: u16, size: i
     if x >= fb.w || y >= fb.h || x + size <= 0 || y + size <= 0 {
         return;
     }
+    let color = crate::theme::resolve(color);
     if size % ICON_SIZE == 0 {
         let k = size / ICON_SIZE;
         for sy in 0..ICON_SIZE {
             for sx in 0..ICON_SIZE {
                 let lv = icon_level(index, sx, sy);
-                if lv != 0 {
-                    fb.blend(x + sx * k, y + sy * k, k, k, color, lv * 85);
+                if lv == 0 {
+                    continue;
+                }
+                if k == 1 {
+                    fb.blend_px_resolved(x + sx, y + sy, color, lv * 85);
+                } else {
+                    fb.blend_resolved(x + sx * k, y + sy * k, k, k, color, lv * 85);
                 }
             }
         }
@@ -163,7 +169,7 @@ pub fn draw_icon_index(fb: &mut Framebuffer, x: i32, y: i32, index: u16, size: i
             let n = ((sy1 - sy0) * (sx1 - sx0)) as u32;
             let alpha = (sum * 85 + n / 2) / n; // level 3 -> 255
             if alpha != 0 {
-                fb.blend(x + dx, y + dy, 1, 1, color, alpha);
+                fb.blend_px_resolved(x + dx, y + dy, color, alpha);
             }
         }
     }

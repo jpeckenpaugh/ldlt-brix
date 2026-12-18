@@ -13,11 +13,11 @@
    - Optional capabilities (`Capabilities`) for presentation, snapshots, and inspection
    - Canonical state serialization and deterministic digest (`StateDigest`, FNV-1a 64-bit over canonical bytes with semantic version tags — never hashing raw Rust struct memory)
 
-2. **Future Workspace Members**:
+2. **Other Workspace Members**:
    - `ldlt-brix-fb`: Pixel buffers, formats, stride, clipping, drawing primitives, and text rendering
-   - `ldlt-brix-direct`: Direct guest integration and deterministic dispatch
-   - `ldlt-brix-desktop`: Reference desktop, window manager, themes, and launcher (internal)
-   - `ldlt-brix-web`: Wasm exports, linear-memory staging, and ABI compatibility (internal)
-   - `ldlt-brix-host`: Session orchestration and native runner (internal)
+   - `ldlt-brix-desktop`: Reference desktop, window manager, themes, apps, and game frontends (internal)
+   - `ldlt-brix-web`: Wasm exports, linear-memory staging, and ABI compatibility for <https://brix.lodolite.studio/> (internal)
+   - `ldlt-brix-linux`: Experimental Linux guest runner for **Brix on Linux**, a subset/build of Lodolite Brix (not a replacement for the full web appliance and its 2p/4p gaming scenarios)
+   - Future: `ldlt-brix-direct` and `ldlt-brix-host`
 
-The real ARM/Linux stack lives in the separate [`jpeckenpaugh/ldlt-arm`](https://github.com/jpeckenpaugh/ldlt-arm) repository (`ldlt-arm-linux`, `ldlt-arm-linux-wasm`, `rbrix`).
+The real ARM/Linux stack lives in the separate [`jpeckenpaugh/ldlt-arm`](https://github.com/jpeckenpaugh/ldlt-arm) repository (`ldlt-arm-linux`, `ldlt-arm-linux-wasm`, `rbrix`). Brix on Linux is an experiment/subset of Lodolite Brix; the full Brix appliance remains at <https://brix.lodolite.studio/>.

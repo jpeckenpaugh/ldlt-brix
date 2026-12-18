@@ -5,7 +5,7 @@ edition = "2021"
 rust-version = "1.70"
 license = "MIT"
 publish = false
-description = "Linux guest runner for the Lodolite Brix desktop (9P framebuffer/input bridge)"
+description = "Linux guest runner for the Brix on Linux subset of Lodolite Brix (virtual GPU display bridge)"
 
 [[bin]]
 name = "brix"
