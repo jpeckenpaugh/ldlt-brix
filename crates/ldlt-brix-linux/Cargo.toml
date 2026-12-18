@@ -1,0 +1,15 @@
+[package]
+name = "ldlt-brix-linux"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.70"
+license = "MIT"
+publish = false
+description = "Linux guest runner for the Lodolite Brix desktop (9P framebuffer/input bridge)"
+
+[[bin]]
+name = "brix"
+path = "src/main.rs"
+
+[dependencies]
+ldlt-brix-desktop = { path = "../ldlt-brix-desktop" }

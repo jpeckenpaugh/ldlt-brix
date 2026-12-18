@@ -48,10 +48,6 @@ const FB_PIXELS: usize = MAX_PIXELS;
 /// (from `360x800` up to `1920x1080`).
 struct GuestMemory {
     #[cfg(not(target_arch = "wasm32"))]
-    pixels: UnsafeCell<core::mem::MaybeUninit<[u32; FB_PIXELS]>>,
-    #[cfg(not(target_arch = "wasm32"))]
-    staging: UnsafeCell<core::mem::MaybeUninit<[u32; FB_PIXELS]>>,
-    #[cfg(not(target_arch = "wasm32"))]
     text_staging: UnsafeCell<[u8; MAX_TEXT_BYTES]>,
     #[cfg(not(target_arch = "wasm32"))]
     context_staging: UnsafeCell<[u8; MAX_CONTEXT_BYTES]>,
@@ -75,11 +71,14 @@ unsafe impl Sync for GuestMemory {}
 #[cfg(test)]
 pub(crate) static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
+// Kept as separate zero-initialized statics so the large framebuffer/staging
+// buffers land in .bss instead of bloating the native binary's .data segment.
+#[cfg(not(target_arch = "wasm32"))]
+static mut PIXELS: [u32; FB_PIXELS] = [0; FB_PIXELS];
+#[cfg(not(target_arch = "wasm32"))]
+static mut STAGING: [u32; FB_PIXELS] = [0; FB_PIXELS];
+
 static GUEST: GuestMemory = GuestMemory {
-    #[cfg(not(target_arch = "wasm32"))]
-    pixels: UnsafeCell::new(core::mem::MaybeUninit::uninit()),
-    #[cfg(not(target_arch = "wasm32"))]
-    staging: UnsafeCell::new(core::mem::MaybeUninit::uninit()),
     #[cfg(not(target_arch = "wasm32"))]
     text_staging: UnsafeCell::new([0; MAX_TEXT_BYTES]),
     #[cfg(not(target_arch = "wasm32"))]
@@ -164,13 +163,13 @@ unsafe fn context_staging_base_ptr() -> *mut u8 {
 #[cfg(not(target_arch = "wasm32"))]
 #[inline]
 unsafe fn fb_base_ptr() -> *mut u32 {
-    (*GUEST.pixels.get()).as_mut_ptr() as *mut u32
+    core::ptr::addr_of_mut!(PIXELS).cast::<u32>()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
 #[inline]
 unsafe fn staging_base_ptr() -> *mut u32 {
-    (*GUEST.staging.get()).as_mut_ptr() as *mut u32
+    core::ptr::addr_of_mut!(STAGING).cast::<u32>()
 }
 
 #[cfg(not(target_arch = "wasm32"))]
