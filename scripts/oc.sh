@@ -21,6 +21,8 @@
 #   OC_TIMEOUT    default 900 (busybox wget -T is guest-clock seconds; the
 #                 deterministic guest clock runs ~40x faster than wall time)
 #   OC_ROWS/OC_COLS optional terminal geometry override (default stty size/80x24)
+#
+# Interactive command: /shell drops into a shell in OC_WORKDIR; exit returns.
 
 MODEL="${OC_MODEL:-deepseek-v4.1-flash}"
 TRANSPORT="${OC_TRANSPORT:-stream}"
@@ -56,9 +58,7 @@ TURNS=0
 AGENT_STEP=0
 FOOTER_MSG=
 
-if [ "$AGENT" = 1 ]; then
-    mkdir -p "$WORKDIR" 2>/dev/null || true
-fi
+mkdir -p "$WORKDIR" 2>/dev/null || true
 
 json_escape() {
     printf '%s' "$1" | sed \
@@ -307,6 +307,7 @@ tui_draw_sidebar() {
         L(++n, "turns", "2")
         L(++n, turns, "")
         L(++n, "/help", "2")
+        L(++n, "/shell", "2")
         L(++n, "/clear", "2")
         L(++n, "/quit", "2")
 
@@ -329,7 +330,7 @@ tui_draw_sidebar() {
 tui_draw_footer() {
     busybox awk -v row="$FOOTER_ROW" -v cols="$TUI_COLS" -v status="$STATUS" -v msg="$FOOTER_MSG" 'BEGIN {
         if (msg != "") s = " " msg
-        else s = " " status "  |  type a message; /clear; /quit"
+        else s = " " status "  |  type a message; /shell; /help"
         if (length(s) > cols) s = substr(s, 1, cols)
         printf "\033[%d;1H\033[2K\033[7m%s", row, s
         for (i = length(s); i < cols; i++) printf " "
@@ -888,7 +889,7 @@ if tui_init; then
 else
     TUI_MODE=plain
     printf 'oc chat — model=%s session=%s transport=%s\n' "$MODEL" "$SESSION" "$TRANSPORT"
-    printf 'Commands: /clear (reset history), /quit (or Ctrl-D) to exit.\n'
+    printf 'Commands: /shell (shell in %s; exit returns), /clear (reset history), /quit (or Ctrl-D) to exit.\n' "$WORKDIR"
 fi
 
 while :; do
@@ -931,11 +932,31 @@ while :; do
             fi
             continue
             ;;
+        /shell)
+            if [ "$TUI_MODE" = tui ]; then
+                tui_exit
+                printf '\n'
+            fi
+            printf '[oc.sh] shell in %s (type exit to return)\n' "$WORKDIR"
+            (cd "$WORKDIR" && PS1="oc-shell:$WORKDIR # " sh -i)
+            rc=$?
+            if [ "$TUI_MODE" = tui ]; then
+                tui_enter
+                tui_draw_frame
+                STATUS=idle
+                FOOTER_MSG=
+                printf 'returned to oc.sh (shell exit %s)' "$rc" > "$TEXT"
+                tui_add_main_file "shell>" "$TEXT"
+            else
+                printf '[oc.sh] returned from shell (exit %s)\n' "$rc"
+            fi
+            continue
+            ;;
         /help)
             if [ "$AGENT" = 1 ]; then
-                help_text="Agent mode (workspace $WORKDIR): tools shell, write_file, read_file, list_dir. /clear resets history (workspace files stay), /quit exits."
+                help_text="Agent mode (workspace $WORKDIR): tools shell, write_file, read_file, list_dir. /shell opens a shell in $WORKDIR (exit returns), /clear resets history, /quit exits."
             else
-                help_text='Type a message and press Enter. /clear resets history, /quit exits.'
+                help_text="Type a message and press Enter. /shell opens a shell in $WORKDIR (exit returns), /clear resets history, /quit exits."
             fi
             if [ "$TUI_MODE" = tui ]; then
                 printf '%s' "$help_text" > "$TEXT"

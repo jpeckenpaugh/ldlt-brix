@@ -96,7 +96,9 @@ for the original one-shot HTTP behavior. `opencode-boot` launches the guest
 right, and a bottom input dock (`OPENCODE_UI=plain` restores the linear output).
 Agent mode is on by default (`OPENCODE_AGENT=1`): the model can call trusted
 root shell/file tools (`shell`, `write_file`, `read_file`, `list_dir`) in
-`/root/work`; set `OPENCODE_AGENT=0` for plain chat. The API key stays in the
+`/root/work`; set `OPENCODE_AGENT=0` for plain chat. In the client, `/shell`
+drops into an interactive shell in `/root/work`; `exit` returns to `oc.sh`.
+The API key stays in the
 gitignored host `.env` and is added by the relay; it is never sent to the guest
 or committed. The manual guest commands remain available as a fallback:
 

@@ -121,10 +121,11 @@ pane on the left, sidebar on the right, and a bottom input dock
 (`OPENCODE_UI=plain` restores linear output). Agent mode is enabled by default
 (`OPENCODE_AGENT=1`): the guest model can call `shell`, `write_file`,
 `read_file`, and `list_dir` tools with full root access in `/root/work`
-(`OPENCODE_AGENT=0` disables tools for plain chat). After `/quit` you are back
-at the guest shell; `exit` detaches from the emulator. Manual guest commands
-remain available as a fallback (set `OC_TRANSPORT=http` in the guest for
-one-shot HTTP):
+(`OPENCODE_AGENT=0` disables tools for plain chat). Type `/shell` to drop into
+an interactive shell in `/root/work`; `exit` returns to `oc.sh`. After `/quit`
+you are back at the guest shell; `exit` detaches from the emulator. Manual
+guest commands remain available as a fallback (set `OC_TRANSPORT=http` in the
+guest for one-shot HTTP):
 
 ```sh
 ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up
