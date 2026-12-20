@@ -55,6 +55,15 @@ for an ARMv7 build). The build script points Cargo at `rust-lld` with
 ARM EABI5 statically linked soft-float executable that runs on the committed
 5.15 BusyBox initramfs without an ARM sysroot.
 
+The repository root's `linux-*` make targets orchestrate the sibling `ldlt-arm`
+boot assets and `rbrix` runner. `make linux-{2.6,3.19,4.19,5.15,6.19}-boot`
+builds this runner, packs it into the selected kernel's initramfs with
+`pack-brix-initramfs.sh`, and boots it natively; the matching `-check` targets
+run headless scripted boot gates. `linux-wasm`, `linux-wasm-check`, the
+per-kernel `-wasm-check` gates, and `linux-wasm-serve` wrap ldlt-arm's wasm
+console. These targets expect `rustup target add arm-unknown-linux-musleabi`;
+override `LDLT_ARM_DIR` if the `ldlt-arm` checkout is not at `../ldlt-arm`.
+
 The guest init script starts `brix` after mounting `/mnt/share` while the
 serial terminal on `ttyAMA0` loads the Lodolite System Manager from
 `/mnt/share/lodolite-loader` (with the BusyBox shell available via `S` and as
@@ -64,6 +73,57 @@ special cache option for the display path. The Brix-variant initramfs archives
 6.19) in `ldlt-arm/web/linux/` launch this runner. The corresponding
 `initramfs-<kernel>-generic.cpio.gz` builds intentionally do not include or
 launch Brix or the System Manager.
+
+### Host networking
+
+The native `make linux-*-boot` targets enable `rbrix --net user` by default
+(`LINUX_NET ?= user`); pass `LINUX_NET=` to disable it. The default rootless
+user-mode backend gives the guest a virtio-net NIC at `0x10016000` (IRQ 48)
+with MAC `52:54:00:12:34:56`; the virtual gateway/host is `10.0.2.2` (and
+`10.0.2.3`), and guest connections to `10.0.2.2:<port>` are proxied to the
+host's `127.0.0.1:<port>`. From the BusyBox shell:
+
+```sh
+ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up
+route add default gw 10.0.2.2
+wget -O /tmp/hello.txt http://10.0.2.2:8123/hello.txt
+cat /tmp/hello.txt
+```
+
+Serve files on the host with `python3 -m http.server 8123 --bind 127.0.0.1`.
+
+### OpenCode `oc.sh` bridge
+
+The host relay and guest chat client target the OpenCode Go inference endpoint
+while keeping the API key on the host:
+
+```sh
+cp .env.example .env
+chmod 600 .env
+# edit .env and set OPENCODE_API_KEY
+make opencode-relay
+```
+
+`make opencode-relay` serves `/oc.sh` and
+`/relay/go/openai/v1/chat/completions` on `127.0.0.1:8765` (Node.js 18+,
+dependency-free); `.env` is gitignored. In another terminal:
+
+```sh
+make opencode-boot
+```
+
+At the guest `~ #` prompt:
+
+```sh
+ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up
+route add default gw 10.0.2.2
+wget -O /tmp/oc.sh http://10.0.2.2:8765/oc.sh
+chmod +x /tmp/oc.sh
+/tmp/oc.sh
+```
+
+The interactive client keeps conversation history (`/clear` resets it,
+`/quit` exits) and defaults to `deepseek-v4.1-flash`.
 
 ## Tests
 

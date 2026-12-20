@@ -1,4 +1,8 @@
 /target/
 **/target/
+/build/
 /web/ldlt_brix_web.wasm
+.env
+.env.*
+!.env.example
 .DS_Store

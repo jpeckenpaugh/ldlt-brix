@@ -72,6 +72,25 @@ sh web/serve.sh    # http://localhost:8000/
 
 The `wasm32-unknown-unknown` target is pinned by `rust-toolchain.toml`; install it with `rustup target add wasm32-unknown-unknown` if missing. The static server requires Python 3.
 
+## Linux / OpenCode relay bridge
+
+With a sibling [`ldlt-arm`](../ldlt-arm) checkout (boot assets, `rbrix`, and
+the 3.19 network-enabled DTB), the `linux-*` targets in this repo build, boot,
+and check the Brix-on-Linux guest images. The OpenCode chat experiment adds two
+host-side targets:
+
+```sh
+cp .env.example .env          # once; add OPENCODE_API_KEY and chmod 600 .env
+make opencode-relay           # terminal 1: relay + serves /oc.sh on 127.0.0.1:8765
+make opencode-boot            # terminal 2: boot Linux 3.19.8 with user networking
+```
+
+At the guest `~ #` prompt, configure `eth0` as `10.0.2.15/24` with gateway
+`10.0.2.2`, fetch the client with
+`wget -O /tmp/oc.sh http://10.0.2.2:8765/oc.sh`, `chmod +x /tmp/oc.sh`, and
+run `/tmp/oc.sh`. The API key stays in the gitignored host `.env` and is added
+by the relay; it is never sent to the guest or committed.
+
 ## License
 
 MIT — see [LICENSE](LICENSE).

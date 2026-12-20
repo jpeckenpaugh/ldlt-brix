@@ -1,0 +1,258 @@
+#!/usr/bin/env node
+// Minimal host relay for the OpenCode appliance bridge.
+//
+// Serves the guest oc.sh client and forwards POST requests to the OpenCode
+// Console Go inference endpoint with the API key from .env (or the process
+// environment). The API key is never logged or served to the guest.
+
+import http from "node:http";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+
+const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
+const REPO_ROOT = path.resolve(SCRIPT_DIR, "..");
+const ENV_FILE = process.env.OPENCODE_ENV_FILE
+  ? path.resolve(process.env.OPENCODE_ENV_FILE)
+  : path.join(REPO_ROOT, ".env");
+const OC_SCRIPT = path.join(REPO_ROOT, "scripts", "oc.sh");
+
+const UPSTREAM_HTTP = {
+  "/relay/go/openai/v1/chat/completions":
+    "https://opencode.ai/inference/go/openai/v1/chat/completions",
+  "/relay/go/openai/v1/responses":
+    "https://opencode.ai/inference/go/openai/v1/responses",
+  "/relay/openai/v1/chat/completions":
+    "https://opencode.ai/inference/openai/v1/chat/completions",
+  "/relay/openai/v1/responses":
+    "https://opencode.ai/inference/openai/v1/responses",
+};
+
+function loadDotEnv(file) {
+  let raw;
+  try {
+    raw = fs.readFileSync(file, "utf8");
+  } catch {
+    return null;
+  }
+  for (const line of raw.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#")) continue;
+    const match = trimmed.match(
+      /^(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.*)$/,
+    );
+    if (!match) continue;
+    const key = match[1];
+    if (process.env[key] !== undefined && process.env[key] !== "") continue;
+    let value = match[2].trim();
+    if (
+      (value.startsWith('"') && value.endsWith('"')) ||
+      (value.startsWith("'") && value.endsWith("'"))
+    ) {
+      value = value.slice(1, -1);
+    }
+    process.env[key] = value;
+  }
+  return file;
+}
+
+const envSource = loadDotEnv(ENV_FILE);
+const API_KEY = process.env.OPENCODE_API_KEY;
+if (!API_KEY) {
+  console.error(
+    `opencode-relay: missing OPENCODE_API_KEY (create ${ENV_FILE} from .env.example or export it)`,
+  );
+  process.exit(1);
+}
+
+const HOST = process.env.OPENCODE_RELAY_HOST || "127.0.0.1";
+const PORT = Number(process.env.OPENCODE_RELAY_PORT || "8765");
+if (!Number.isInteger(PORT) || PORT <= 0 || PORT > 65535) {
+  console.error(`opencode-relay: invalid port: ${process.env.OPENCODE_RELAY_PORT}`);
+  process.exit(1);
+}
+
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
+  "Access-Control-Allow-Headers":
+    "Content-Type, Authorization, x-opencode-session, X-Opencode-Session, X-Api-Key",
+};
+
+function baseHeaders(extra = {}) {
+  return {
+    ...CORS_HEADERS,
+    "Connection": "close",
+    ...extra,
+  };
+}
+
+function readBody(req, limit = 4 * 1024 * 1024) {
+  return new Promise((resolve, reject) => {
+    const chunks = [];
+    let total = 0;
+    req.on("data", (chunk) => {
+      total += chunk.length;
+      if (total > limit) {
+        reject(new Error("request body too large"));
+        req.destroy();
+        return;
+      }
+      chunks.push(chunk);
+    });
+    req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
+    req.on("error", reject);
+  });
+}
+
+async function relayPost(req, res, targetUrl) {
+  let body;
+  try {
+    body = await readBody(req);
+  } catch (err) {
+    const text = JSON.stringify({
+      error: "relay_bad_request",
+      message: String((err && err.message) || err),
+    });
+    res.writeHead(
+      413,
+      baseHeaders({
+        "Content-Type": "application/json",
+        "Content-Length": String(Buffer.byteLength(text)),
+      }),
+    );
+    res.end(text);
+    return;
+  }
+
+  const session = req.headers["x-opencode-session"] || "relay-session-1";
+  const contentType = req.headers["content-type"] || "application/json";
+  const started = Date.now();
+  console.log(`[relay] POST ${targetUrl} session=${session} bytes=${body.length}`);
+
+  try {
+    const upstream = await fetch(targetUrl, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${API_KEY}`,
+        "Content-Type": contentType,
+        "User-Agent": "my-coding-agent/1.0",
+        "x-opencode-session": session,
+      },
+      body,
+    });
+    const text = await upstream.text();
+    console.log(
+      `[relay] upstream status=${upstream.status} ms=${Date.now() - started}`,
+    );
+    const headers = baseHeaders({
+      "Content-Type": upstream.headers.get("content-type") || "application/json",
+      "Content-Length": String(Buffer.byteLength(text)),
+      "X-Relay-Upstream-Status": String(upstream.status),
+      "X-Relay-Upstream-Ms": String(Date.now() - started),
+    });
+    for (const name of ["x-opencode-log-id", "x-zen-model"]) {
+      const value = upstream.headers.get(name);
+      if (value) headers[`X-Relay-${name}`] = value;
+    }
+    res.writeHead(upstream.status, headers);
+    res.end(text);
+  } catch (err) {
+    console.error("[relay] upstream error:", err);
+    const text = JSON.stringify({
+      error: "relay_upstream_error",
+      message: String((err && err.message) || err),
+    });
+    res.writeHead(
+      502,
+      baseHeaders({
+        "Content-Type": "application/json",
+        "Content-Length": String(Buffer.byteLength(text)),
+      }),
+    );
+    res.end(text);
+  }
+}
+
+const server = http.createServer(async (req, res) => {
+  const url = new URL(req.url, `http://${req.headers.host || "127.0.0.1"}`);
+
+  if (req.method === "OPTIONS") {
+    res.writeHead(204, baseHeaders());
+    res.end();
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/health") {
+    const text = JSON.stringify({
+      ok: true,
+      relay: "opencode-localhost",
+      keyConfigured: true,
+    });
+    res.writeHead(
+      200,
+      baseHeaders({
+        "Content-Type": "application/json",
+        "Content-Length": String(Buffer.byteLength(text)),
+      }),
+    );
+    res.end(text);
+    return;
+  }
+
+  if (req.method === "GET" && url.pathname === "/oc.sh") {
+    fs.readFile(OC_SCRIPT, (err, data) => {
+      if (err) {
+        const text = JSON.stringify({
+          error: "oc_sh_missing",
+          message: err.message,
+        });
+        res.writeHead(
+          404,
+          baseHeaders({
+            "Content-Type": "application/json",
+            "Content-Length": String(Buffer.byteLength(text)),
+          }),
+        );
+        res.end(text);
+        return;
+      }
+      res.writeHead(
+        200,
+        baseHeaders({
+          "Content-Type": "text/plain; charset=utf-8",
+          "Content-Length": String(data.length),
+          "Cache-Control": "no-store",
+        }),
+      );
+      res.end(data);
+    });
+    return;
+  }
+
+  if (req.method === "POST" && UPSTREAM_HTTP[url.pathname]) {
+    await relayPost(req, res, UPSTREAM_HTTP[url.pathname]);
+    return;
+  }
+
+  const text = JSON.stringify({ error: "not_found", path: url.pathname });
+  res.writeHead(
+    404,
+    baseHeaders({
+      "Content-Type": "application/json",
+      "Content-Length": String(Buffer.byteLength(text)),
+    }),
+  );
+  res.end(text);
+});
+
+server.listen(PORT, HOST, () => {
+  console.log(`OpenCode relay listening at http://${HOST}:${PORT}/`);
+  console.log(`  oc.sh: http://${HOST}:${PORT}/oc.sh`);
+  console.log(`  chat:  http://${HOST}:${PORT}/relay/go/openai/v1/chat/completions`);
+  console.log(
+    envSource
+      ? `  key:   loaded from ${envSource}`
+      : "  key:   loaded from environment",
+  );
+});
