@@ -9,7 +9,7 @@ NODE ?= node
         linux-5.15-build linux-5.15-share linux-5.15-image linux-5.15-initramfs linux-5.15-boot linux-5.15-check linux-5.15-wasm-check \
         linux-6.19-build linux-6.19-share linux-6.19-image linux-6.19-initramfs linux-6.19-boot linux-6.19-check linux-6.19-wasm-check \
         linux-wasm linux-wasm-check linux-wasm-serve \
-        opencode-relay opencode-boot
+        opencode-relay opencode-boot opencode-wasm opencode-wasm-serve
 
 help:
 	@printf '%s\n' \
@@ -29,7 +29,9 @@ help:
 	  '  make linux-{2.6,4.19,5.15,6.19}-wasm-check  per-kernel headless wasm boot gates' \
 	  '  make linux-wasm-serve                serve the Linux console on localhost:8080/linux/' \
 	  '  make opencode-relay                  serve oc.sh + HTTP and streaming relay endpoints' \
-	  '  make opencode-boot                   boot Linux 3.19 and auto-start trusted oc.sh coding agent'
+	  '  make opencode-boot                   boot Linux 3.19 and auto-start trusted oc.sh coding agent' \
+	  '  make opencode-wasm                   build the wasm console for the browser oc.sh test' \
+	  '  make opencode-wasm-serve             serve oc.sh in the browser at localhost:8080/linux/?opencode=1'
 
 ## Build the Mathlib-free Lean 4 starter package (lean/lean-toolchain).
 lean-build:
@@ -362,6 +364,7 @@ OPENCODE_OC_URL ?= http://10.0.2.2:8765/oc.sh
 OPENCODE_TRANSPORT ?= stream
 OPENCODE_UI ?= tui
 OPENCODE_AGENT ?= 1
+OPENCODE_WASM_PORT ?= 8080
 
 opencode-relay:
 	@if ! command -v node >/dev/null 2>&1; then \
@@ -392,3 +395,10 @@ opencode-boot: linux-3.19-share linux-3.19-image linux-3.19-initramfs linux-3.19
 	  --oc-agent "$(OPENCODE_AGENT)" \
 	  --net "$(LINUX_NET)" \
 	  $(if $(RUST_BOOT_ARGS),-- $(RUST_BOOT_ARGS))
+
+opencode-wasm: linux-wasm
+
+opencode-wasm-serve: opencode-wasm
+	LINUX_WASM_WEB="$(LINUX_WASM_WEB)" \
+	OPENCODE_WASM_PORT="$(OPENCODE_WASM_PORT)" \
+	node scripts/opencode-wasm-serve.mjs

@@ -138,6 +138,12 @@ chmod +x /tmp/oc.sh
 The interactive client keeps conversation history (`/clear` resets it,
 `/quit` exits) and defaults to `deepseek-v4.1-flash`.
 
+For a browser session instead of the native `rbrix` boot, run
+`make opencode-wasm-serve` from the `ldlt-brix` checkout with the relay running
+and open `http://localhost:8080/linux/?opencode=1`. That page uses the wasm
+console's fetch-backed user-mode network to let the generic 3.19 guest
+download and run the same `oc.sh`.
+
 ## Tests
 
 `cargo test -p ldlt-brix-linux` runs host-side tests for input record decoding

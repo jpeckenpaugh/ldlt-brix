@@ -100,7 +100,24 @@ root shell/file tools (`shell`, `write_file`, `read_file`, `list_dir`) in
 drops into an interactive shell in `/root/work`; `exit` returns to `oc.sh`.
 The API key stays in the
 gitignored host `.env` and is added by the relay; it is never sent to the guest
-or committed. The manual guest commands remain available as a fallback:
+or committed.
+
+To test the same `oc.sh` client inside a browser wasm session, keep the relay
+running and use:
+
+```sh
+make opencode-wasm-serve      # builds the wasm console and serves it locally
+```
+
+Then open <http://localhost:8080/linux/?opencode=1>. The page boots the generic
+3.19 BusyBox initramfs, installs the virtio-net NIC with a browser fetch-backed
+user-mode network (`web/linux/net.js`), proxies the relay through the local dev
+server, configures `eth0`, and automatically downloads and starts `oc.sh`.
+Append `&ocui=plain` for linear output instead of the TUI; override the port
+with `OPENCODE_WASM_PORT=9000`. Browser snapshots are disabled in this test
+mode because the in-memory network state is not part of a VM snapshot.
+
+The manual guest commands remain available as a fallback:
 
 ```sh
 ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up
