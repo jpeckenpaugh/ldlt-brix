@@ -938,7 +938,7 @@ while :; do
                 printf '\n'
             fi
             printf '[oc.sh] shell in %s (type exit to return)\n' "$WORKDIR"
-            (cd "$WORKDIR" && PS1="oc-shell:$WORKDIR # " sh -i)
+            (cd "$WORKDIR" && PS1="oc-shell[$WORKDIR] # " sh -i)
             rc=$?
             if [ "$TUI_MODE" = tui ]; then
                 tui_enter
