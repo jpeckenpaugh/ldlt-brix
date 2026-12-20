@@ -28,8 +28,8 @@ help:
 	  '  make linux-wasm-check                headless 3.19 browser-console boot gate' \
 	  '  make linux-{2.6,4.19,5.15,6.19}-wasm-check  per-kernel headless wasm boot gates' \
 	  '  make linux-wasm-serve                serve the Linux console on localhost:8080/linux/' \
-	  '  make opencode-relay                  serve oc.sh + relay opencode.ai using .env key' \
-	  '  make opencode-boot                   boot Linux 3.19 and auto-start oc.sh over user networking'
+	  '  make opencode-relay                  serve oc.sh + HTTP and streaming relay endpoints' \
+	  '  make opencode-boot                   boot Linux 3.19 and auto-start oc.sh (stream by default)'
 
 ## Build the Mathlib-free Lean 4 starter package (lean/lean-toolchain).
 lean-build:
@@ -359,6 +359,7 @@ linux-wasm-serve: linux-wasm
 OPENCODE_ENV_FILE ?= .env
 OPENCODE_RELAY_SCRIPT ?= scripts/opencode-relay.mjs
 OPENCODE_OC_URL ?= http://10.0.2.2:8765/oc.sh
+OPENCODE_TRANSPORT ?= stream
 
 opencode-relay:
 	@if ! command -v node >/dev/null 2>&1; then \
@@ -384,5 +385,6 @@ opencode-boot: linux-3.19-share linux-3.19-image linux-3.19-initramfs linux-3.19
 	  --9p "$(LINUX_319_SHARE)" \
 	  --9p-tag share \
 	  --oc-url "$(OPENCODE_OC_URL)" \
+	  --oc-transport "$(OPENCODE_TRANSPORT)" \
 	  --net "$(LINUX_NET)" \
 	  $(if $(RUST_BOOT_ARGS),-- $(RUST_BOOT_ARGS))

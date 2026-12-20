@@ -104,8 +104,9 @@ chmod 600 .env
 make opencode-relay
 ```
 
-`make opencode-relay` serves `/oc.sh` and
-`/relay/go/openai/v1/chat/completions` on `127.0.0.1:8765` (Node.js 18+,
+`make opencode-relay` serves `/oc.sh`, the original HTTP endpoint
+`/relay/go/openai/v1/chat/completions`, and the NDJSON streaming endpoint
+`/relay/stream/go/openai/v1/chat/completions` on `127.0.0.1:8765` (Node.js 18+,
 dependency-free); `.env` is gitignored. In another terminal:
 
 ```sh
@@ -113,9 +114,11 @@ make opencode-boot
 ```
 
 It boots Linux 3.19.8, configures the guest network, fetches `/tmp/oc.sh` from
-the relay, and starts the interactive chat client automatically. After `/quit`
-you are back at the guest shell; `exit` detaches from the emulator. Manual
-guest commands remain available as a fallback:
+the relay, and starts the interactive streaming chat client automatically
+(`OPENCODE_TRANSPORT=stream` by default; set `OPENCODE_TRANSPORT=http` for the
+original one-shot HTTP mode). After `/quit` you are back at the guest shell;
+`exit` detaches from the emulator. Manual guest commands remain available as a
+fallback (set `OC_TRANSPORT=http` in the guest for one-shot HTTP):
 
 ```sh
 ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up

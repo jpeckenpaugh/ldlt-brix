@@ -6,13 +6,18 @@
 #
 # Override with:
 #   OC_MODEL      default deepseek-v4.1-flash
+#   OC_TRANSPORT  default stream (stream|http); stream reads the relay's
+#                 NDJSON streaming endpoint and prints deltas as they arrive
 #   OC_RELAY_URL  default http://10.0.2.2:8765/relay/go/openai/v1/chat/completions
+#   OC_STREAM_URL default http://10.0.2.2:8765/relay/stream/go/openai/v1/chat/completions
 #   OC_SESSION    default appliance-1
 #   OC_TIMEOUT    default 900 (busybox wget -T is guest-clock seconds; the
 #                 deterministic guest clock runs ~40x faster than wall time)
 
 MODEL="${OC_MODEL:-deepseek-v4.1-flash}"
+TRANSPORT="${OC_TRANSPORT:-stream}"
 RELAY_URL="${OC_RELAY_URL:-http://10.0.2.2:8765/relay/go/openai/v1/chat/completions}"
+STREAM_URL="${OC_STREAM_URL:-http://10.0.2.2:8765/relay/stream/go/openai/v1/chat/completions}"
 SESSION="${OC_SESSION:-appliance-1}"
 TIMEOUT="${OC_TIMEOUT:-900}"
 
@@ -134,7 +139,106 @@ json_unescape() {
     }' "$1"
 }
 
-printf 'oc chat — model=%s session=%s\n' "$MODEL" "$SESSION"
+stream_response() {
+    wget -q -T "$TIMEOUT" -O - \
+        --header='Content-Type: application/json' \
+        --header="x-opencode-session: $SESSION" \
+        --post-file="$REQ" \
+        "$STREAM_URL" | busybox awk -v out="$RAW" '
+    function hv(h,   c, v, i) {
+        v = 0
+        h = tolower(h)
+        for (i = 1; i <= length(h); i++) {
+            c = index("0123456789abcdef", substr(h, i, 1)) - 1
+            if (c < 0) return -1
+            v = v * 16 + c
+        }
+        return v
+    }
+    function extract_raw(s, start,   i, n, c, esc, o) {
+        n = length(s)
+        o = ""
+        esc = 0
+        for (i = start; i <= n; i++) {
+            c = substr(s, i, 1)
+            if (esc) {
+                o = o "\\" c
+                esc = 0
+            } else if (c == "\\") {
+                esc = 1
+            } else if (c == "\"") {
+                break
+            } else {
+                o = o c
+            }
+        }
+        return o
+    }
+    function field(s, key,   p, pat) {
+        pat = "\"" key "\":\""
+        p = index(s, pat)
+        if (p == 0) return ""
+        return extract_raw(s, p + length(pat))
+    }
+    function decode(s,   i, n, c, o, cp, raw) {
+        n = length(s)
+        o = ""
+        for (i = 1; i <= n; i++) {
+            c = substr(s, i, 1)
+            if (c != "\\") {
+                o = o c
+                continue
+            }
+            i++
+            if (i > n) break
+            c = substr(s, i, 1)
+            if (c == "n") o = o "\n"
+            else if (c == "t") o = o "\t"
+            else if (c == "r") o = o "\r"
+            else if (c == "\"") o = o "\""
+            else if (c == "\\") o = o "\\"
+            else if (c == "/") o = o "/"
+            else if (c == "u") {
+                cp = hv(substr(s, i + 1, 4))
+                i += 4
+                if (cp >= 0 && cp < 128) {
+                    o = o sprintf("%c", cp)
+                } else if (cp >= 128 && cp < 2048) {
+                    o = o sprintf("%c%c", 192 + int(cp / 64), 128 + cp % 64)
+                } else if (cp >= 2048 && cp < 65536) {
+                    o = o sprintf("%c%c%c", 224 + int(cp / 4096), 128 + int((cp / 64) % 64), 128 + cp % 64)
+                } else {
+                    o = o "?"
+                }
+            } else {
+                o = o c
+            }
+        }
+        return o
+    }
+    {
+        type = field($0, "type")
+        if (type == "delta") {
+            text = decode(field($0, "text"))
+            printf "%s", text
+            fflush()
+        } else if (type == "complete") {
+            content = field($0, "content")
+            printf "%s", content > out
+            close(out)
+            done = 1
+        } else if (type == "error") {
+            message = decode(field($0, "message"))
+            printf "\noc: stream error: %s\n", message > "/dev/stderr"
+            failed = 1
+        }
+    }
+    END {
+        if (!done || failed) exit 1
+    }'
+}
+
+printf 'oc chat — model=%s session=%s transport=%s\n' "$MODEL" "$SESSION" "$TRANSPORT"
 printf 'Commands: /clear (reset history), /quit (or Ctrl-D) to exit.\n'
 
 while :; do
@@ -166,33 +270,49 @@ while :; do
     build_request "$raw_user"
 
     printf 'waiting...\n'
-    wget -q -T "$TIMEOUT" -O "$RESP" \
-        --header='Content-Type: application/json' \
-        --header="x-opencode-session: $SESSION" \
-        --post-file="$REQ" \
-        "$RELAY_URL"
-    rc=$?
-    if [ "$rc" -ne 0 ]; then
-        printf 'request failed (wget exit %s)\n' "$rc" >&2
-        if [ -s "$RESP" ]; then
-            printf 'response: '
-            cat "$RESP" >&2
-            printf '\n' >&2
-        fi
-        continue
-    fi
+    case "$TRANSPORT" in
+        stream|sse|wss)
+            : > "$RAW"
+            printf 'oc> '
+            stream_response
+            rc=$?
+            printf '\n'
+            if [ "$rc" -ne 0 ]; then
+                printf 'stream request failed (wget/stream exit %s)\n' "$rc" >&2
+                continue
+            fi
+            raw_assistant=$(cat "$RAW")
+            ;;
+        *)
+            wget -q -T "$TIMEOUT" -O "$RESP" \
+                --header='Content-Type: application/json' \
+                --header="x-opencode-session: $SESSION" \
+                --post-file="$REQ" \
+                "$RELAY_URL"
+            rc=$?
+            if [ "$rc" -ne 0 ]; then
+                printf 'request failed (wget exit %s)\n' "$rc" >&2
+                if [ -s "$RESP" ]; then
+                    printf 'response: '
+                    cat "$RESP" >&2
+                    printf '\n' >&2
+                fi
+                continue
+            fi
 
-    raw_assistant=$(extract_content "$RESP") || {
-        printf 'could not parse response:\n' >&2
-        cat "$RESP" >&2
-        printf '\n' >&2
-        continue
-    }
+            raw_assistant=$(extract_content "$RESP") || {
+                printf 'could not parse response:\n' >&2
+                cat "$RESP" >&2
+                printf '\n' >&2
+                continue
+            }
 
-    printf 'oc> '
-    printf '%s' "$raw_assistant" > "$RAW"
-    json_unescape "$RAW"
-    printf '\n'
+            printf 'oc> '
+            printf '%s' "$raw_assistant" > "$RAW"
+            json_unescape "$RAW"
+            printf '\n'
+            ;;
+    esac
 
     printf '{"role":"user","content":"%s"}\n' "$raw_user" >> "$HIST"
     printf '{"role":"assistant","content":"%s"}\n' "$raw_assistant" >> "$HIST"

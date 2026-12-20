@@ -28,6 +28,13 @@ const UPSTREAM_HTTP = {
     "https://opencode.ai/inference/openai/v1/responses",
 };
 
+const UPSTREAM_STREAM = {
+  "/relay/stream/go/openai/v1/chat/completions":
+    "https://opencode.ai/inference/go/openai/v1/chat/completions",
+  "/relay/stream/openai/v1/chat/completions":
+    "https://opencode.ai/inference/openai/v1/chat/completions",
+};
+
 function loadDotEnv(file) {
   let raw;
   try {
@@ -174,6 +181,197 @@ async function relayPost(req, res, targetUrl) {
   }
 }
 
+async function relayStreamPost(req, res, targetUrl) {
+  let body;
+  try {
+    body = await readBody(req);
+  } catch (err) {
+    const text = JSON.stringify({
+      error: "relay_bad_request",
+      message: String((err && err.message) || err),
+    });
+    res.writeHead(
+      413,
+      baseHeaders({
+        "Content-Type": "application/json",
+        "Content-Length": String(Buffer.byteLength(text)),
+      }),
+    );
+    res.end(text);
+    return;
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(body);
+  } catch (err) {
+    const text = JSON.stringify({
+      error: "relay_bad_json",
+      message: String((err && err.message) || err),
+    });
+    res.writeHead(
+      400,
+      baseHeaders({
+        "Content-Type": "application/json",
+        "Content-Length": String(Buffer.byteLength(text)),
+      }),
+    );
+    res.end(text);
+    return;
+  }
+
+  parsed.stream = true;
+  parsed.stream_options = {
+    ...(parsed.stream_options || {}),
+    include_usage: true,
+  };
+
+  const session = req.headers["x-opencode-session"] || "relay-session-1";
+  const contentType = req.headers["content-type"] || "application/json";
+  const started = Date.now();
+  console.log(
+    `[relay] STREAM POST ${targetUrl} session=${session} bytes=${body.length}`,
+  );
+
+  const controller = new AbortController();
+  res.on("close", () => {
+    if (!res.writableEnded) controller.abort();
+  });
+
+  try {
+    const upstream = await fetch(targetUrl, {
+      method: "POST",
+      headers: {
+        "Authorization": `Bearer ${API_KEY}`,
+        "Content-Type": contentType,
+        "User-Agent": "my-coding-agent/1.0",
+        "x-opencode-session": session,
+      },
+      body: JSON.stringify(parsed),
+      signal: controller.signal,
+    });
+
+    if (!upstream.ok || !upstream.body) {
+      const text = await upstream.text();
+      console.log(
+        `[relay] STREAM upstream status=${upstream.status} ms=${Date.now() - started}`,
+      );
+      res.writeHead(
+        upstream.status || 502,
+        baseHeaders({
+          "Content-Type": upstream.headers.get("content-type") || "application/json",
+          "Content-Length": String(Buffer.byteLength(text)),
+        }),
+      );
+      res.end(text);
+      return;
+    }
+
+    if (res.socket) res.socket.setNoDelay(true);
+    res.writeHead(
+      200,
+      baseHeaders({
+        "Content-Type": "application/x-ndjson; charset=utf-8",
+        "Cache-Control": "no-store",
+      }),
+    );
+    res.flushHeaders();
+
+    const writeEvent = (event) => {
+      res.write(JSON.stringify(event) + "\n");
+    };
+
+    const reader = upstream.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = "";
+    let full = "";
+    let sawDone = false;
+    let failed = false;
+
+    const handleLine = (line) => {
+      if (!line.startsWith("data:")) return;
+      const data = line.slice(5).trim();
+      if (!data) return;
+      if (data === "[DONE]") {
+        sawDone = true;
+        return;
+      }
+      let event;
+      try {
+        event = JSON.parse(data);
+      } catch {
+        return;
+      }
+      if (event.error) {
+        failed = true;
+        writeEvent({
+          type: "error",
+          message:
+            event.error.message || JSON.stringify(event.error),
+        });
+        return;
+      }
+      const delta = event.choices?.[0]?.delta;
+      const text = delta && delta.content;
+      if (typeof text === "string" && text.length > 0) {
+        full += text;
+        writeEvent({ type: "delta", text });
+      }
+    };
+
+    while (!sawDone) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let newline;
+      while ((newline = buffer.indexOf("\n")) !== -1) {
+        const line = buffer.slice(0, newline).replace(/\r$/, "");
+        buffer = buffer.slice(newline + 1);
+        handleLine(line);
+        if (sawDone) break;
+      }
+    }
+    const tailLine = buffer.replace(/\r$/, "");
+    if (tailLine) handleLine(tailLine);
+
+    if (!failed) {
+      writeEvent({ type: "complete", content: full });
+    }
+    res.end();
+    console.log(
+      `[relay] STREAM done ms=${Date.now() - started} chars=${full.length}${failed ? " (error)" : ""}`,
+    );
+  } catch (err) {
+    if (controller.signal.aborted) {
+      console.log(`[relay] STREAM client disconnected ms=${Date.now() - started}`);
+      return;
+    }
+    console.error("[relay] stream upstream error:", err);
+    if (!res.headersSent) {
+      const text = JSON.stringify({
+        error: "relay_upstream_error",
+        message: String((err && err.message) || err),
+      });
+      res.writeHead(
+        502,
+        baseHeaders({
+          "Content-Type": "application/json",
+          "Content-Length": String(Buffer.byteLength(text)),
+        }),
+      );
+      res.end(text);
+    } else if (!res.writableEnded) {
+      res.write(
+        JSON.stringify({
+          type: "error",
+          message: String((err && err.message) || err),
+        }) + "\n",
+      );
+      res.end();
+    }
+  }
+}
+
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host || "127.0.0.1"}`);
 
@@ -235,6 +433,11 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (req.method === "POST" && UPSTREAM_STREAM[url.pathname]) {
+    await relayStreamPost(req, res, UPSTREAM_STREAM[url.pathname]);
+    return;
+  }
+
   const text = JSON.stringify({ error: "not_found", path: url.pathname });
   res.writeHead(
     404,
@@ -250,6 +453,9 @@ server.listen(PORT, HOST, () => {
   console.log(`OpenCode relay listening at http://${HOST}:${PORT}/`);
   console.log(`  oc.sh: http://${HOST}:${PORT}/oc.sh`);
   console.log(`  chat:  http://${HOST}:${PORT}/relay/go/openai/v1/chat/completions`);
+  console.log(
+    `  stream: http://${HOST}:${PORT}/relay/stream/go/openai/v1/chat/completions`,
+  );
   console.log(
     envSource
       ? `  key:   loaded from ${envSource}`
