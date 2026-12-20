@@ -94,9 +94,11 @@ client streams responses as they arrive via the relay's
 for the original one-shot HTTP behavior. `opencode-boot` launches the guest
 `oc.sh` in its basic ANSI TUI by default: main pane on the left, sidebar on the
 right, and a bottom input dock (`OPENCODE_UI=plain` restores the linear output).
-The API key stays in the gitignored host `.env` and is added by the relay; it
-is never sent to the guest or committed. The manual guest commands remain
-available as a fallback:
+Agent mode is on by default (`OPENCODE_AGENT=1`): the model can call trusted
+root shell/file tools (`shell`, `write_file`, `read_file`, `list_dir`) in
+`/root/work`; set `OPENCODE_AGENT=0` for plain chat. The API key stays in the
+gitignored host `.env` and is added by the relay; it is never sent to the guest
+or committed. The manual guest commands remain available as a fallback:
 
 ```sh
 ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up

@@ -9,6 +9,12 @@
 #   OC_TRANSPORT  default stream (stream|http); stream reads the relay's
 #                 NDJSON streaming endpoint and prints deltas as they arrive
 #   OC_UI         default tui (tui|plain); plain is the original linear output
+#   OC_AGENT      default 1; 1 enables the trusted coding-agent loop with
+#                 shell/write_file/read_file/list_dir tools in OC_WORKDIR;
+#                 set 0 for plain chat
+#   OC_WORKDIR    default /root/work (default working directory for tools)
+#   OC_TOOL_TIMEOUT default 300 (BusyBox timeout guest-clock seconds)
+#   OC_MAX_TOOL_STEPS default 8
 #   OC_RELAY_URL  default http://10.0.2.2:8765/relay/go/openai/v1/chat/completions
 #   OC_STREAM_URL default http://10.0.2.2:8765/relay/stream/go/openai/v1/chat/completions
 #   OC_SESSION    default appliance-1
@@ -19,10 +25,17 @@
 MODEL="${OC_MODEL:-deepseek-v4.1-flash}"
 TRANSPORT="${OC_TRANSPORT:-stream}"
 UI="${OC_UI:-tui}"
+AGENT="${OC_AGENT:-1}"
+case "$AGENT" in 0|off|false|no) AGENT=0 ;; *) AGENT=1 ;; esac
+WORKDIR="${OC_WORKDIR:-/root/work}"
+TOOL_TIMEOUT="${OC_TOOL_TIMEOUT:-300}"
+MAX_TOOL_STEPS="${OC_MAX_TOOL_STEPS:-8}"
 RELAY_URL="${OC_RELAY_URL:-http://10.0.2.2:8765/relay/go/openai/v1/chat/completions}"
 STREAM_URL="${OC_STREAM_URL:-http://10.0.2.2:8765/relay/stream/go/openai/v1/chat/completions}"
 SESSION="${OC_SESSION:-appliance-1}"
 TIMEOUT="${OC_TIMEOUT:-900}"
+
+SYSTEM_PROMPT="You are a coding agent inside a disposable BusyBox 1.38.0 Linux appliance (POSIX ash, not bash). You have full root shell access and are trusted. The workspace is $WORKDIR. To use a tool, reply ONLY with a single fenced json block containing one JSON object: {\"tool\":\"write_file\",\"path\":\"file\",\"content\":\"...\"} to write a file (path relative to workspace unless absolute), {\"tool\":\"read_file\",\"path\":\"file\"} to read a file, {\"tool\":\"list_dir\",\"path\":\".\"} to list a directory, or {\"tool\":\"shell\",\"command\":\"sh -n file.sh\"} to run a shell command in the workspace (stdout and stderr are returned). When you are finished, reply with your final answer as plain text without a tool block. Use BusyBox applets and sh (not bash). Use shell to verify your work, for example sh -n script.sh and piped test input. Keep tool commands and output concise."
 
 TMP=${TMPDIR:-/tmp}
 HIST=$(mktemp "$TMP/oc-history.XXXXXX") || exit 1
@@ -31,12 +44,21 @@ RESP=$(mktemp "$TMP/oc-response.XXXXXX") || exit 1
 RAW=$(mktemp "$TMP/oc-raw.XXXXXX") || exit 1
 MAIN_STATE=$(mktemp "$TMP/oc-main.XXXXXX") || exit 1
 TEXT=$(mktemp "$TMP/oc-text.XXXXXX") || exit 1
+TOOL_JSON=$(mktemp "$TMP/oc-tool.XXXXXX") || exit 1
+TOOL_OUT=$(mktemp "$TMP/oc-tool-out.XXXXXX") || exit 1
+TOOL_RES=$(mktemp "$TMP/oc-tool-res.XXXXXX") || exit 1
+TOOL_RESULT=$(mktemp "$TMP/oc-tool-result.XXXXXX") || exit 1
 
 TUI_ACTIVE=0
 TUI_MODE=plain
 STATUS=idle
 TURNS=0
+AGENT_STEP=0
 FOOTER_MSG=
+
+if [ "$AGENT" = 1 ]; then
+    mkdir -p "$WORKDIR" 2>/dev/null || true
+fi
 
 json_escape() {
     printf '%s' "$1" | sed \
@@ -45,10 +67,37 @@ json_escape() {
         -e 's/	/\\t/g'
 }
 
+json_escape_file() {
+    busybox awk '
+    function esc(s,   i, n, c, o) {
+        n = length(s)
+        o = ""
+        for (i = 1; i <= n; i++) {
+            c = substr(s, i, 1)
+            if (c == "\\") o = o "\\\\"
+            else if (c == "\"") o = o "\\\""
+            else if (c == "\t") o = o "\\t"
+            else if (c == "\r") o = o "\\r"
+            else o = o c
+        }
+        return o
+    }
+    BEGIN { first = 1 }
+    {
+        if (!first) printf "\\n"
+        printf "%s", esc($0)
+        first = 0
+    }' "$1"
+}
+
 build_request() {
-    user_json=$1
     printf '{"model":"%s","messages":[' "$MODEL" > "$REQ"
     first=1
+    if [ "$AGENT" = 1 ]; then
+        sys_esc=$(json_escape "$SYSTEM_PROMPT")
+        printf '{"role":"system","content":"%s"}' "$sys_esc" >> "$REQ"
+        first=0
+    fi
     while IFS= read -r msg; do
         [ -z "$msg" ] && continue
         if [ "$first" -eq 1 ]; then
@@ -58,10 +107,7 @@ build_request() {
         fi
         printf '%s' "$msg" >> "$REQ"
     done < "$HIST"
-    if [ "$first" -eq 0 ]; then
-        printf ',' >> "$REQ"
-    fi
-    printf '{"role":"user","content":"%s"}]}' "$user_json" >> "$REQ"
+    printf ']}' >> "$REQ"
 }
 
 # Extract the raw JSON string value of the first "content":"..." field.
@@ -237,27 +283,29 @@ tui_draw_sidebar() {
     busybox awk \
         -v top="$BODY_TOP" -v rows="$PANE_ROWS" -v x="$SIDEBAR_X" -v w="$SIDEBAR_W" \
         -v model="$MODEL" -v transport="$TRANSPORT" -v session="$SESSION" \
-        -v status="$STATUS" -v turns="$TURNS" '
+        -v status="$STATUS" -v turns="$TURNS" -v agent="$AGENT" '
     function L(idx, txt, st) { vals[idx] = txt; styles[idx] = st }
     BEGIN {
         st = "32"
         if (status == "waiting" || status == "streaming") st = "1;33"
+        else if (status ~ /^tool/) st = "1;35"
         else if (status == "error") st = "1;31"
+        mode = (agent == "1") ? "agent" : "chat"
         n = 0
         L(++n, "OPENCODE", "1;36")
         L(++n, "", "")
+        L(++n, "mode", "2")
+        L(++n, mode, "")
         L(++n, "model", "2")
         L(++n, model, "")
         L(++n, "transport", "2")
         L(++n, transport, "")
         L(++n, "session", "2")
         L(++n, session, "")
-        L(++n, "", "")
         L(++n, "status", "2")
         L(++n, status, st)
         L(++n, "turns", "2")
         L(++n, turns, "")
-        L(++n, "", "")
         L(++n, "/help", "2")
         L(++n, "/clear", "2")
         L(++n, "/quit", "2")
@@ -575,9 +623,258 @@ stream_response() {
     }'
 }
 
+# --- Trusted coding-agent tools --------------------------------------------
+
+agent_json_get() {
+    jsonfile=$1
+    jsonkey=$2
+    busybox awk -v file="$jsonfile" -v key="$jsonkey" '
+    function hv(h,   c, v, i) {
+        v = 0
+        h = tolower(h)
+        for (i = 1; i <= length(h); i++) {
+            c = index("0123456789abcdef", substr(h, i, 1)) - 1
+            if (c < 0) return -1
+            v = v * 16 + c
+        }
+        return v
+    }
+    function decode(s,   i, n, c, o, cp) {
+        n = length(s)
+        o = ""
+        for (i = 1; i <= n; i++) {
+            c = substr(s, i, 1)
+            if (c != "\\") {
+                o = o c
+                continue
+            }
+            i++
+            if (i > n) break
+            c = substr(s, i, 1)
+            if (c == "n") o = o "\n"
+            else if (c == "t") o = o "\t"
+            else if (c == "r") o = o "\r"
+            else if (c == "\"") o = o "\""
+            else if (c == "\\") o = o "\\"
+            else if (c == "/") o = o "/"
+            else if (c == "u") {
+                cp = hv(substr(s, i + 1, 4))
+                i += 4
+                if (cp >= 0 && cp < 128) {
+                    o = o sprintf("%c", cp)
+                } else if (cp >= 128 && cp < 2048) {
+                    o = o sprintf("%c%c", 192 + int(cp / 64), 128 + cp % 64)
+                } else if (cp >= 2048 && cp < 65536) {
+                    o = o sprintf("%c%c%c", 224 + int(cp / 4096), 128 + int((cp / 64) % 64), 128 + cp % 64)
+                } else {
+                    o = o "?"
+                }
+            } else {
+                o = o c
+            }
+        }
+        return o
+    }
+    function find_value(s, key,   needle, from, n, p, i, c, esc, raw) {
+        needle = "\"" key "\""
+        n = length(s)
+        from = 1
+        while (from <= n) {
+            p = index(substr(s, from), needle)
+            if (p == 0) return ""
+            p = p + from - 1
+            i = p + length(needle)
+            while (i <= n) {
+                c = substr(s, i, 1)
+                if (c == " " || c == "\t" || c == "\n" || c == "\r") i++
+                else break
+            }
+            if (substr(s, i, 1) != ":") {
+                from = p + 1
+                continue
+            }
+            i++
+            while (i <= n) {
+                c = substr(s, i, 1)
+                if (c == " " || c == "\t" || c == "\n" || c == "\r") i++
+                else break
+            }
+            if (substr(s, i, 1) != "\"") return ""
+            i++
+            raw = ""
+            esc = 0
+            for (; i <= n; i++) {
+                c = substr(s, i, 1)
+                if (esc) {
+                    raw = raw "\\" c
+                    esc = 0
+                } else if (c == "\\") {
+                    esc = 1
+                } else if (c == "\"") {
+                    break
+                } else {
+                    raw = raw c
+                }
+            }
+            if (i > n) return ""
+            return decode(raw)
+        }
+        return ""
+    }
+    BEGIN {
+        s = ""
+        while ((getline line < file) > 0) s = s line "\n"
+        close(file)
+        printf "%s", find_value(s, key)
+    }'
+}
+
+agent_extract_json() {
+    busybox awk -v file="$1" '
+    BEGIN {
+        s = ""
+        while ((getline line < file) > 0) s = s line "\n"
+        close(file)
+        p = index(s, "{")
+        if (p == 0) exit 1
+        q = 0
+        for (i = length(s); i >= 1; i--) {
+            if (substr(s, i, 1) == "}") { q = i; break }
+        }
+        if (q < p) exit 1
+        printf "%s", substr(s, p, q - p + 1)
+    }' > "$TOOL_JSON"
+}
+
+agent_show_file() {
+    prefix=$1
+    file=$2
+    if [ "$TUI_MODE" = tui ]; then
+        tui_add_main_file "$prefix" "$file"
+    else
+        if [ -s "$file" ]; then
+            printf '%s ' "$prefix"
+            cat "$file"
+            printf '\n'
+        fi
+    fi
+}
+
+agent_cap_file() {
+    busybox head -n 120 "$1" 2>/dev/null | busybox cut -c 1-4000 > "$2"
+}
+
+agent_append_result_history() {
+    esc_result=$(json_escape_file "$TOOL_RESULT")
+    printf '{"role":"user","content":"%s"}\n' "$esc_result" >> "$HIST"
+}
+
+agent_run_tool() {
+    case "$TOOL_NAME" in
+        write_file)
+            path=$(agent_json_get "$TOOL_JSON" path)
+            if [ -z "$path" ]; then
+                printf 'write_file: missing path\n' > "$TOOL_RESULT"
+                agent_show_file "error>" "$TOOL_RESULT"
+                return 1
+            fi
+            case "$path" in
+                /*) target=$path ;;
+                *) target="$WORKDIR/$path" ;;
+            esac
+            pdir=$(busybox dirname "$target" 2>/dev/null)
+            mkdir -p "$pdir" > "$TOOL_OUT" 2>&1
+            rc=$?
+            if [ "$rc" -eq 0 ]; then
+                agent_json_get "$TOOL_JSON" content > "$target" 2>>"$TOOL_OUT"
+                rc=$?
+            fi
+            bytes=0
+            if [ -f "$target" ]; then
+                bytes=$(wc -c < "$target" 2>/dev/null)
+                bytes=$(printf '%s' "$bytes" | tr -d ' ')
+            fi
+            printf 'write_file %s (%s bytes)' "$path" "$bytes" > "$TEXT"
+            agent_show_file "tool>" "$TEXT"
+            if [ "$rc" -eq 0 ]; then
+                printf 'Tool result: wrote %s (%s bytes)\n' "$path" "$bytes" > "$TOOL_RESULT"
+            else
+                printf 'Tool result: write_file failed (rc=%s)\n' "$rc" > "$TOOL_RESULT"
+            fi
+            if [ -s "$TOOL_OUT" ]; then cat "$TOOL_OUT" >> "$TOOL_RESULT"; fi
+            ;;
+        read_file)
+            path=$(agent_json_get "$TOOL_JSON" path)
+            if [ -z "$path" ]; then
+                printf 'read_file: missing path\n' > "$TOOL_RESULT"
+                agent_show_file "error>" "$TOOL_RESULT"
+                return 1
+            fi
+            case "$path" in
+                /*) target=$path ;;
+                *) target="$WORKDIR/$path" ;;
+            esac
+            busybox cat "$target" > "$TOOL_OUT" 2>&1
+            rc=$?
+            agent_cap_file "$TOOL_OUT" "$TOOL_RES"
+            printf 'read_file %s' "$path" > "$TEXT"
+            agent_show_file "tool>" "$TEXT"
+            printf 'Tool result: read_file %s (exit %s)\n' "$path" "$rc" > "$TOOL_RESULT"
+            if [ -s "$TOOL_RES" ]; then cat "$TOOL_RES" >> "$TOOL_RESULT"; else printf '(no output)\n' >> "$TOOL_RESULT"; fi
+            if [ -s "$TOOL_RES" ]; then agent_show_file "out>" "$TOOL_RES"; fi
+            ;;
+        list_dir)
+            path=$(agent_json_get "$TOOL_JSON" path)
+            [ -z "$path" ] && path="."
+            case "$path" in
+                /*) target=$path ;;
+                *) target="$WORKDIR/$path" ;;
+            esac
+            busybox ls -la "$target" > "$TOOL_OUT" 2>&1
+            rc=$?
+            agent_cap_file "$TOOL_OUT" "$TOOL_RES"
+            printf 'list_dir %s' "$path" > "$TEXT"
+            agent_show_file "tool>" "$TEXT"
+            printf 'Tool result: list_dir %s (exit %s)\n' "$path" "$rc" > "$TOOL_RESULT"
+            if [ -s "$TOOL_RES" ]; then cat "$TOOL_RES" >> "$TOOL_RESULT"; else printf '(no output)\n' >> "$TOOL_RESULT"; fi
+            if [ -s "$TOOL_RES" ]; then agent_show_file "out>" "$TOOL_RES"; fi
+            ;;
+        shell)
+            cmd=$(agent_json_get "$TOOL_JSON" command)
+            printf 'shell: %s' "$cmd" > "$TEXT"
+            agent_show_file "tool>" "$TEXT"
+            (cd "$WORKDIR" && busybox timeout "$TOOL_TIMEOUT" sh -c "$cmd") > "$TOOL_OUT" 2>&1
+            rc=$?
+            agent_cap_file "$TOOL_OUT" "$TOOL_RES"
+            printf 'Tool result: shell exit=%s\n' "$rc" > "$TOOL_RESULT"
+            if [ -s "$TOOL_RES" ]; then cat "$TOOL_RES" >> "$TOOL_RESULT"; else printf '(no output)\n' >> "$TOOL_RESULT"; fi
+            if [ -s "$TOOL_RES" ]; then agent_show_file "out>" "$TOOL_RES"; fi
+            ;;
+        *)
+            printf 'Unknown tool: %s\n' "$TOOL_NAME" > "$TOOL_RESULT"
+            agent_show_file "error>" "$TOOL_RESULT"
+            return 1
+            ;;
+    esac
+    return 0
+}
+
+fetch_agent_response() {
+    wget -q -T "$TIMEOUT" -O "$RESP" \
+        --header='Content-Type: application/json' \
+        --header="x-opencode-session: $SESSION" \
+        --post-file="$REQ" \
+        "$RELAY_URL"
+    rc=$?
+    [ "$rc" -eq 0 ] || return 1
+    raw_assistant=$(extract_content "$RESP") || return 1
+    return 0
+}
+
 cleanup() {
     tui_exit
-    rm -f "$HIST" "$REQ" "$RESP" "$RAW" "$MAIN_STATE" "$TEXT"
+    rm -f "$HIST" "$REQ" "$RESP" "$RAW" "$MAIN_STATE" "$TEXT" \
+          "$TOOL_JSON" "$TOOL_OUT" "$TOOL_RES" "$TOOL_RESULT"
 }
 trap cleanup EXIT HUP INT TERM
 
@@ -635,18 +932,23 @@ while :; do
             continue
             ;;
         /help)
+            if [ "$AGENT" = 1 ]; then
+                help_text="Agent mode (workspace $WORKDIR): tools shell, write_file, read_file, list_dir. /clear resets history (workspace files stay), /quit exits."
+            else
+                help_text='Type a message and press Enter. /clear resets history, /quit exits.'
+            fi
             if [ "$TUI_MODE" = tui ]; then
-                printf '%s' 'Type a message and press Enter. /clear resets history, /quit exits.' > "$TEXT"
+                printf '%s' "$help_text" > "$TEXT"
                 tui_add_main_file "help" "$TEXT"
             else
-                printf 'Type a message and press Enter. /clear resets history, /quit exits.\n'
+                printf '%s\n' "$help_text"
             fi
             continue
             ;;
     esac
 
     raw_user=$(json_escape "$line")
-    build_request "$raw_user"
+    printf '{"role":"user","content":"%s"}\n' "$raw_user" >> "$HIST"
 
     if [ "$TUI_MODE" = tui ]; then
         STATUS=waiting
@@ -659,6 +961,95 @@ while :; do
         printf 'waiting...\n'
     fi
 
+    if [ "$AGENT" = 1 ]; then
+        AGENT_STEP=0
+        while :; do
+            AGENT_STEP=$((AGENT_STEP + 1))
+            if [ "$AGENT_STEP" -gt "$MAX_TOOL_STEPS" ]; then
+                STATUS=error
+                printf 'agent tool step limit reached (%s)' "$MAX_TOOL_STEPS" > "$TEXT"
+                agent_show_file "error>" "$TEXT"
+                break
+            fi
+
+            build_request
+            STATUS=waiting
+            if [ "$TUI_MODE" = tui ]; then
+                FOOTER_MSG="waiting for model (step $AGENT_STEP)"
+                tui_draw_sidebar
+                tui_draw_footer
+            fi
+
+            if ! fetch_agent_response; then
+                STATUS=error
+                printf 'request failed (step %s)' "$AGENT_STEP" > "$TEXT"
+                agent_show_file "error>" "$TEXT"
+                break
+            fi
+
+            printf '%s' "$raw_assistant" > "$RAW"
+            json_unescape "$RAW" > "$TEXT"
+            if agent_extract_json "$TEXT"; then
+                TOOL_NAME=$(agent_json_get "$TOOL_JSON" tool)
+            else
+                TOOL_NAME=
+            fi
+
+            case "$TOOL_NAME" in
+                write_file|read_file|list_dir|shell)
+                    printf '{"role":"assistant","content":"%s"}\n' "$raw_assistant" >> "$HIST"
+                    STATUS="tool:$TOOL_NAME"
+                    if [ "$TUI_MODE" = tui ]; then
+                        FOOTER_MSG="tool: $TOOL_NAME"
+                        tui_draw_sidebar
+                        tui_draw_footer
+                    fi
+                    agent_run_tool
+                    agent_append_result_history
+                    FOOTER_MSG=
+                    continue
+                    ;;
+                final)
+                    final_text=$(agent_json_get "$TOOL_JSON" content)
+                    printf '%s' "$final_text" > "$TEXT"
+                    if [ "$TUI_MODE" = tui ]; then
+                        tui_add_main_file "oc>" "$TEXT"
+                    else
+                        printf 'oc> '
+                        cat "$TEXT"
+                        printf '\n'
+                    fi
+                    final_esc=$(json_escape "$final_text")
+                    printf '{"role":"assistant","content":"%s"}\n' "$final_esc" >> "$HIST"
+                    break
+                    ;;
+                '')
+                    if [ "$TUI_MODE" = tui ]; then
+                        tui_add_main_file "oc>" "$TEXT"
+                    else
+                        printf 'oc> '
+                        cat "$TEXT"
+                        printf '\n'
+                    fi
+                    printf '{"role":"assistant","content":"%s"}\n' "$raw_assistant" >> "$HIST"
+                    break
+                    ;;
+                *)
+                    printf '{"role":"assistant","content":"%s"}\n' "$raw_assistant" >> "$HIST"
+                    printf 'Unknown tool: %s\n' "$TOOL_NAME" > "$TOOL_RESULT"
+                    agent_show_file "error>" "$TOOL_RESULT"
+                    agent_append_result_history
+                    continue
+                    ;;
+            esac
+        done
+        TURNS=$((TURNS + 1))
+        STATUS=idle
+        FOOTER_MSG=
+        continue
+    fi
+
+    build_request
     case "$TRANSPORT" in
         stream|sse|wss)
             : > "$RAW"
@@ -735,7 +1126,6 @@ while :; do
             ;;
     esac
 
-    printf '{"role":"user","content":"%s"}\n' "$raw_user" >> "$HIST"
     printf '{"role":"assistant","content":"%s"}\n' "$raw_assistant" >> "$HIST"
     TURNS=$((TURNS + 1))
     STATUS=idle
