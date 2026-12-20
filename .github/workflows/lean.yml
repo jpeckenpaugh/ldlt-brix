@@ -1,0 +1,66 @@
+name: Lean Brix starter
+
+on:
+  push:
+    paths:
+      - "lean/**"
+      - "crates/ldlt-brix-core/**"
+      - "crates/ldlt-brix-linux/src/protocol.rs"
+      - "Makefile"
+      - ".github/workflows/lean.yml"
+  pull_request:
+    paths:
+      - "lean/**"
+      - "crates/ldlt-brix-core/**"
+      - "crates/ldlt-brix-linux/src/protocol.rs"
+      - "Makefile"
+      - ".github/workflows/lean.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lean-brix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lean:
+    name: Build and verify Lean Brix starter
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      # Pinned to the lean-action v1 commit. It installs elan and reads the
+      # pinned toolchain from lean/lean-toolchain (leanprover/lean4:v4.37.1).
+      - name: Install Lean toolchain
+        uses: leanprover/lean-action@841eaf6e2f0625d0822542fb7d8c2ebde453927c # v1
+        with:
+          lake-package-directory: lean
+          auto-config: false
+          build: false
+          test: false
+          lint: false
+          use-mathlib-cache: false
+          use-github-cache: false
+
+      - name: Build Lean package
+        working-directory: lean
+        run: lake build
+
+      - name: Run Lean verification executable
+        working-directory: lean
+        run: lake exe verify
+
+      - name: Check pinned Rust source provenance
+        run: python3 lean/scripts/check_brix_provenance.py --check
+
+      - name: Audit Lean sources for forbidden proof tokens
+        shell: bash
+        run: |
+          if grep -RnwE 'sorry|admit|native_decide|axiom|axioms' lean --include='*.lean'; then
+            echo "::error::Forbidden proof token found in lean/**/*.lean"
+            exit 1
+          fi
+          echo "Lean proof audit OK: no sorry/admit/native_decide/axiom/axioms"

@@ -1,0 +1,34 @@
+{
+  "lean_constants": {
+    "contract_version": [
+      0,
+      1,
+      0
+    ],
+    "kinds": {
+      "key": 1,
+      "pointer_click": 3,
+      "pointer_leave": 4,
+      "pointer_move": 2
+    },
+    "offset_basis": "0xcbf29ce484222325",
+    "prime": "0x0100000001b3",
+    "record_len": 16
+  },
+  "schema_version": 1,
+  "sources": [
+    {
+      "bytes": 11577,
+      "path": "crates/ldlt-brix-core/src/lib.rs",
+      "required_excerpts": 19,
+      "sha256": "beb139f17590c35805d0f92c69ee6d31a15267f2ee4227427d7622d5e95c596d"
+    },
+    {
+      "bytes": 6708,
+      "path": "crates/ldlt-brix-linux/src/protocol.rs",
+      "required_excerpts": 17,
+      "sha256": "eb1901662226b9d8c7aef4dfb3f83cc741ed97cd1d7a0da7c2b914b933b7f5d1"
+    }
+  ],
+  "toolchain": "leanprover/lean4:v4.37.1"
+}

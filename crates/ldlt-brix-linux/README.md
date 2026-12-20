@@ -69,3 +69,19 @@ launch Brix or the System Manager.
 
 `cargo test -p ldlt-brix-linux` runs host-side tests for input record decoding
 and desktop event dispatch (`src/protocol.rs`).
+
+## Lean input-protocol specification
+
+The Mathlib-free Lean 4 starter in `lean/` (`leanprover/lean4:v4.37.1`) models
+the 16-byte record layout and helpers in `src/protocol.rs`: the kind constants,
+`RECORD_LEN`, exact `None` conditions (shorter than 16 bytes, all-zero record,
+unknown kind), little-endian signed `i16`/`i32` decoding, reserved bytes being
+ignored, dispatch to the matching sink method with its boolean result, and
+`result_changed` being true exactly for codes `{1, 2, 3, 5}`. It also checks
+all five host-side Rust protocol test vectors as concrete Lean theorems and
+runtime checks. This is a specification plus finite checks, **not** a Rust
+refinement proof, and the Linux runner, framebuffer, GPU bridge, desktop, and
+wasm paths are not modeled (framebuffer deferred). Brix on Linux remains an
+experimental subset/build, not a replacement for Lodolite Brix at
+<https://brix.lodolite.studio/>. Run `make lean-test` from the repository root;
+see `lean/README.md` for details.

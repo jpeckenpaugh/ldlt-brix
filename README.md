@@ -32,6 +32,33 @@ cargo test --workspace --locked
 cargo doc --workspace --no-deps --locked
 ```
 
+### Lean specification starter (`lean/`)
+
+`lean/` is a small Mathlib-free Lean 4 package pinned to
+`leanprover/lean4:v4.37.1` (zero external dependencies). It specifies and
+machine-checks finite facts about the `ldlt-brix-core` `#![no_std]` contract
+(version validation, capabilities, default snapshot/restore behavior,
+canonical FNV-1a 64 hashing, and the counter test appliance) and the
+`ldlt-brix-linux` 16-byte input-ring protocol (decoding, sink dispatch, and
+`result_changed`).
+
+This is a specification plus kernel-checked theorems and finite runtime checks,
+**not** a Rust refinement proof (no Aeneas/Charon extraction). Desktop, wasm,
+renderer, framebuffer, and GLES behavior are not covered; framebuffer work is
+explicitly deferred. `ldlt-brix-core` remains the zero-dependency `#![no_std]`
+contract, and `crates/ldlt-brix-linux` remains the experimental Brix-on-Linux
+subset/build runner, not a replacement for Lodolite Brix at
+<https://brix.lodolite.studio/> and its 2p/4p gaming scenarios.
+
+```sh
+make lean-test            # build, run verify (80 runtime checks), provenance check, audit
+rm -rf lean/.lake && env PATH="/usr/bin:/bin" make lean-test
+```
+
+Individual targets are `lean-build`, `lean-verify`, `lean-contract-check`, and
+`lean-audit`. See `lean/README.md` for the model scope, pinned source hashes,
+and honest gaps.
+
 ## Web Development
 
 The browser desktop and missions (including the 2p and 4p gaming scenarios) live in `web/`. Build the WASM appliance and serve `web/` as the document root:
