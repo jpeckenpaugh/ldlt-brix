@@ -85,11 +85,20 @@ make opencode-relay           # terminal 1: relay + serves /oc.sh on 127.0.0.1:8
 make opencode-boot            # terminal 2: boot Linux 3.19.8 with user networking
 ```
 
-At the guest `~ #` prompt, configure `eth0` as `10.0.2.15/24` with gateway
-`10.0.2.2`, fetch the client with
-`wget -O /tmp/oc.sh http://10.0.2.2:8765/oc.sh`, `chmod +x /tmp/oc.sh`, and
-run `/tmp/oc.sh`. The API key stays in the gitignored host `.env` and is added
-by the relay; it is never sent to the guest or committed.
+`make opencode-boot` boots Linux 3.19.8 with user networking, automatically
+configures `eth0` as `10.0.2.15/24` with gateway `10.0.2.2`, fetches
+`/tmp/oc.sh` from the host relay, and launches the interactive client. The API
+key stays in the gitignored host `.env` and is added by the relay; it is never
+sent to the guest or committed. The manual guest commands remain available as a
+fallback:
+
+```sh
+ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up
+route add default gw 10.0.2.2
+wget -O /tmp/oc.sh http://10.0.2.2:8765/oc.sh
+chmod +x /tmp/oc.sh
+/tmp/oc.sh
+```
 
 ## License
 

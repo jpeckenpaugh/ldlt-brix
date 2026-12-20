@@ -112,7 +112,10 @@ dependency-free); `.env` is gitignored. In another terminal:
 make opencode-boot
 ```
 
-At the guest `~ #` prompt:
+It boots Linux 3.19.8, configures the guest network, fetches `/tmp/oc.sh` from
+the relay, and starts the interactive chat client automatically. After `/quit`
+you are back at the guest shell; `exit` detaches from the emulator. Manual
+guest commands remain available as a fallback:
 
 ```sh
 ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up

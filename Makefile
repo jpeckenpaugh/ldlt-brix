@@ -29,7 +29,7 @@ help:
 	  '  make linux-{2.6,4.19,5.15,6.19}-wasm-check  per-kernel headless wasm boot gates' \
 	  '  make linux-wasm-serve                serve the Linux console on localhost:8080/linux/' \
 	  '  make opencode-relay                  serve oc.sh + relay opencode.ai using .env key' \
-	  '  make opencode-boot                   boot Linux 3.19 for oc.sh with user networking'
+	  '  make opencode-boot                   boot Linux 3.19 and auto-start oc.sh over user networking'
 
 ## Build the Mathlib-free Lean 4 starter package (lean/lean-toolchain).
 lean-build:
@@ -358,6 +358,7 @@ linux-wasm-serve: linux-wasm
 # --- OpenCode relay / oc.sh bridge ------------------------------------------
 OPENCODE_ENV_FILE ?= .env
 OPENCODE_RELAY_SCRIPT ?= scripts/opencode-relay.mjs
+OPENCODE_OC_URL ?= http://10.0.2.2:8765/oc.sh
 
 opencode-relay:
 	@if ! command -v node >/dev/null 2>&1; then \
@@ -373,11 +374,15 @@ opencode-relay:
 	fi
 	OPENCODE_ENV_FILE="$(OPENCODE_ENV_FILE)" node "$(OPENCODE_RELAY_SCRIPT)"
 
-opencode-boot:
-	@printf '%s\n' \
-	  'Booting Linux 3.19.8 with user networking. In the guest (~ #):' \
-	  '  ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up' \
-	  '  route add default gw 10.0.2.2' \
-	  '  wget -O /tmp/oc.sh http://10.0.2.2:8765/oc.sh' \
-	  '  chmod +x /tmp/oc.sh && /tmp/oc.sh'
-	$(MAKE) linux-3.19-boot LINUX_NET=user
+opencode-boot: linux-3.19-share linux-3.19-image linux-3.19-initramfs linux-3.19-rbrix
+	$(PYTHON) scripts/opencode-boot.py \
+	  --rbrix "$(RBRIX)" \
+	  --image "$(LINUX_319_IMAGE)" \
+	  --dtb "$(LINUX_319_DTB)" \
+	  --initramfs "$(LINUX_319_INITRAMFS)" \
+	  --initramfs-base "$(LINUX_319_INITRAMFS_BASE)" \
+	  --9p "$(LINUX_319_SHARE)" \
+	  --9p-tag share \
+	  --oc-url "$(OPENCODE_OC_URL)" \
+	  --net "$(LINUX_NET)" \
+	  $(if $(RUST_BOOT_ARGS),-- $(RUST_BOOT_ARGS))
