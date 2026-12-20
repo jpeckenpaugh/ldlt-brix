@@ -42,6 +42,10 @@ def main() -> int:
         "--oc-transport", choices=["stream", "http"], default="stream",
         help="guest oc.sh transport (default stream; http is one-shot)",
     )
+    parser.add_argument(
+        "--oc-ui", choices=["tui", "plain"], default="tui",
+        help="guest oc.sh interface (default tui; plain is linear output)",
+    )
     parser.add_argument("extra", nargs=argparse.REMAINDER)
     args = parser.parse_args()
 
@@ -138,7 +142,8 @@ def main() -> int:
         startup = (
             f"wget -q -T 900 -O /tmp/oc.sh {args.oc_url} && "
             "chmod +x /tmp/oc.sh && "
-            f"OC_TRANSPORT={args.oc_transport} /tmp/oc.sh || echo OC_FETCH_FAILED"
+            f"OC_UI={args.oc_ui} OC_TRANSPORT={args.oc_transport} /tmp/oc.sh "
+            "|| echo OC_FETCH_FAILED"
         )
         child.stdin.write((startup + "\n").encode())
         child.stdin.flush()

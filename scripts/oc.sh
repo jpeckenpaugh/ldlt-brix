@@ -8,14 +8,17 @@
 #   OC_MODEL      default deepseek-v4.1-flash
 #   OC_TRANSPORT  default stream (stream|http); stream reads the relay's
 #                 NDJSON streaming endpoint and prints deltas as they arrive
+#   OC_UI         default tui (tui|plain); plain is the original linear output
 #   OC_RELAY_URL  default http://10.0.2.2:8765/relay/go/openai/v1/chat/completions
 #   OC_STREAM_URL default http://10.0.2.2:8765/relay/stream/go/openai/v1/chat/completions
 #   OC_SESSION    default appliance-1
 #   OC_TIMEOUT    default 900 (busybox wget -T is guest-clock seconds; the
 #                 deterministic guest clock runs ~40x faster than wall time)
+#   OC_ROWS/OC_COLS optional terminal geometry override (default stty size/80x24)
 
 MODEL="${OC_MODEL:-deepseek-v4.1-flash}"
 TRANSPORT="${OC_TRANSPORT:-stream}"
+UI="${OC_UI:-tui}"
 RELAY_URL="${OC_RELAY_URL:-http://10.0.2.2:8765/relay/go/openai/v1/chat/completions}"
 STREAM_URL="${OC_STREAM_URL:-http://10.0.2.2:8765/relay/stream/go/openai/v1/chat/completions}"
 SESSION="${OC_SESSION:-appliance-1}"
@@ -26,11 +29,14 @@ HIST=$(mktemp "$TMP/oc-history.XXXXXX") || exit 1
 REQ=$(mktemp "$TMP/oc-request.XXXXXX") || exit 1
 RESP=$(mktemp "$TMP/oc-response.XXXXXX") || exit 1
 RAW=$(mktemp "$TMP/oc-raw.XXXXXX") || exit 1
+MAIN_STATE=$(mktemp "$TMP/oc-main.XXXXXX") || exit 1
+TEXT=$(mktemp "$TMP/oc-text.XXXXXX") || exit 1
 
-cleanup() {
-    rm -f "$HIST" "$REQ" "$RESP" "$RAW"
-}
-trap cleanup EXIT HUP INT TERM
+TUI_ACTIVE=0
+TUI_MODE=plain
+STATUS=idle
+TURNS=0
+FOOTER_MSG=
 
 json_escape() {
     printf '%s' "$1" | sed \
@@ -139,12 +145,258 @@ json_unescape() {
     }' "$1"
 }
 
+# --- TUI layout ------------------------------------------------------------
+
+tui_init() {
+    [ "$UI" = "tui" ] || return 1
+    tui_rows=24
+    tui_cols=80
+    if sz=$(stty size 2>/dev/null); then
+        case "$sz" in
+            *" "*)
+                r=${sz%% *}
+                c=${sz#* }
+                case "$r" in ''|*[!0-9]*) ;; *) [ "$r" -ge 8 ] && tui_rows=$r ;; esac
+                case "$c" in ''|*[!0-9]*) ;; *) [ "$c" -ge 50 ] && tui_cols=$c ;; esac
+                ;;
+        esac
+    fi
+    case "${OC_ROWS:-}" in ''|*[!0-9]*) ;; *) [ "$OC_ROWS" -ge 8 ] && tui_rows=$OC_ROWS ;; esac
+    case "${OC_COLS:-}" in ''|*[!0-9]*) ;; *) [ "$OC_COLS" -ge 50 ] && tui_cols=$OC_COLS ;; esac
+
+    if [ "$tui_cols" -lt 50 ] || [ "$tui_rows" -lt 10 ]; then
+        return 1
+    fi
+
+    TUI_ROWS=$tui_rows
+    TUI_COLS=$tui_cols
+    SIDEBAR_W=${OC_SIDEBAR_WIDTH:-24}
+    case "$SIDEBAR_W" in ''|*[!0-9]*) SIDEBAR_W=24 ;; esac
+    if [ "$SIDEBAR_W" -lt 12 ]; then SIDEBAR_W=12; fi
+    if [ "$SIDEBAR_W" -gt 32 ]; then SIDEBAR_W=32; fi
+    if [ $((TUI_COLS - SIDEBAR_W - 3)) -lt 20 ]; then
+        SIDEBAR_W=$((TUI_COLS - 23))
+        [ "$SIDEBAR_W" -lt 12 ] && SIDEBAR_W=12
+    fi
+
+    MAIN_W=$((TUI_COLS - SIDEBAR_W - 3))
+    SEP_COL=$((MAIN_W + 2))
+    SIDEBAR_X=$((SEP_COL + 1))
+    BODY_TOP=2
+    BODY_BOTTOM=$((TUI_ROWS - 3))
+    PANE_ROWS=$((BODY_BOTTOM - BODY_TOP + 1))
+    BORDER_BOTTOM=$((TUI_ROWS - 2))
+    DOCK_ROW=$((TUI_ROWS - 1))
+    FOOTER_ROW=$TUI_ROWS
+    MAIN_X=2
+
+    MAIN_DASH=$(printf '%*s' "$MAIN_W" '' | tr ' ' '-')
+    SIDE_DASH=$(printf '%*s' "$SIDEBAR_W" '' | tr ' ' '-')
+    TUI_MODE=tui
+    return 0
+}
+
+tui_move() {
+    printf '\033[%s;%sH' "$1" "$2"
+}
+
+tui_enter() {
+    TUI_ACTIVE=1
+    printf '\033[?1049h\033[?25l\033[?7l\033[2J\033[H'
+}
+
+tui_exit() {
+    if [ "$TUI_ACTIVE" = 1 ]; then
+        printf '\033[0m\033[?7h\033[?25h\033[?1049l'
+        TUI_ACTIVE=0
+    fi
+}
+
+tui_draw_frame() {
+    tui_move 1 1
+    printf '\033[0m+%s+%s+' "$MAIN_DASH" "$SIDE_DASH"
+    row=$BODY_TOP
+    while [ "$row" -le "$BODY_BOTTOM" ]; do
+        tui_move "$row" 1
+        printf '|'
+        tui_move "$row" "$SEP_COL"
+        printf '|'
+        tui_move "$row" "$TUI_COLS"
+        printf '|'
+        row=$((row + 1))
+    done
+    tui_move "$BORDER_BOTTOM" 1
+    printf '+%s+%s+' "$MAIN_DASH" "$SIDE_DASH"
+    tui_move "$DOCK_ROW" 1
+    printf '\033[2K'
+    tui_move "$FOOTER_ROW" 1
+    printf '\033[2K'
+}
+
+tui_draw_sidebar() {
+    busybox awk \
+        -v top="$BODY_TOP" -v rows="$PANE_ROWS" -v x="$SIDEBAR_X" -v w="$SIDEBAR_W" \
+        -v model="$MODEL" -v transport="$TRANSPORT" -v session="$SESSION" \
+        -v status="$STATUS" -v turns="$TURNS" '
+    function L(idx, txt, st) { vals[idx] = txt; styles[idx] = st }
+    BEGIN {
+        st = "32"
+        if (status == "waiting" || status == "streaming") st = "1;33"
+        else if (status == "error") st = "1;31"
+        n = 0
+        L(++n, "OPENCODE", "1;36")
+        L(++n, "", "")
+        L(++n, "model", "2")
+        L(++n, model, "")
+        L(++n, "transport", "2")
+        L(++n, transport, "")
+        L(++n, "session", "2")
+        L(++n, session, "")
+        L(++n, "", "")
+        L(++n, "status", "2")
+        L(++n, status, st)
+        L(++n, "turns", "2")
+        L(++n, turns, "")
+        L(++n, "", "")
+        L(++n, "/help", "2")
+        L(++n, "/clear", "2")
+        L(++n, "/quit", "2")
+
+        for (r = 1; r <= rows; r++) {
+            text = (r in vals) ? vals[r] : ""
+            style = (r in styles) ? styles[r] : ""
+            if (length(text) > w) text = substr(text, 1, w)
+            pad = w - length(text)
+            if (pad < 0) pad = 0
+            printf "\033[%d;%dH\033[0m", top + r - 1, x
+            if (style != "") printf "\033[%sm", style
+            printf "%s", text
+            printf "\033[0m"
+            for (p = 0; p < pad; p++) printf " "
+        }
+        printf "\033[0m"
+    }'
+}
+
+tui_draw_footer() {
+    busybox awk -v row="$FOOTER_ROW" -v cols="$TUI_COLS" -v status="$STATUS" -v msg="$FOOTER_MSG" 'BEGIN {
+        if (msg != "") s = " " msg
+        else s = " " status "  |  type a message; /clear; /quit"
+        if (length(s) > cols) s = substr(s, 1, cols)
+        printf "\033[%d;1H\033[2K\033[7m%s", row, s
+        for (i = length(s); i < cols; i++) printf " "
+        printf "\033[0m"
+    }'
+}
+
+tui_draw_prompt() {
+    tui_move "$DOCK_ROW" 1
+    printf '\033[2K\033[0m\033[1;36myou> \033[0m'
+    printf '\033[?25h'
+}
+
+tui_clear_main() {
+    busybox awk -v top="$BODY_TOP" -v rows="$PANE_ROWS" -v x="$MAIN_X" -v w="$MAIN_W" 'BEGIN {
+        for (r = 0; r < rows; r++) {
+            printf "\033[%d;%dH\033[0m", top + r, x
+            for (c = 0; c < w; c++) printf " "
+        }
+        printf "\033[0m"
+    }'
+}
+
+tui_add_main_file() {
+    prefix=$1
+    textfile=$2
+    busybox awk \
+        -v state="$MAIN_STATE" -v textfile="$textfile" -v prefix="$prefix" \
+        -v top="$BODY_TOP" -v rows="$PANE_ROWS" -v mx="$MAIN_X" -v mw="$MAIN_W" '
+    function add_line(s) {
+        if (n >= rows) {
+            for (j = 1; j < rows; j++) L[j] = L[j + 1]
+            n = rows - 1
+        }
+        L[++n] = s
+    }
+    function flush_word(   w) {
+        if (word == "") return
+        w = word
+        if (length(w) > mw) {
+            while (length(w) > mw) {
+                if (cur != "") { add_line(cur); cur = "" }
+                add_line(substr(w, 1, mw))
+                w = substr(w, mw + 1)
+            }
+            if (w == "") { word = ""; return }
+        }
+        if (cur == "") cur = w
+        else if (length(cur) + 1 + length(w) <= mw) cur = cur " " w
+        else { add_line(cur); cur = w }
+        word = ""
+    }
+    function process_line(s,   i, len, c) {
+        len = length(s)
+        for (i = 1; i <= len; i++) {
+            c = substr(s, i, 1)
+            if (c == " " || c == "\t") {
+                flush_word()
+            } else {
+                word = word c
+            }
+        }
+    }
+    BEGIN {
+        n = 0
+        while ((getline line < state) > 0) {
+            if (n >= rows) {
+                for (j = 1; j < rows; j++) L[j] = L[j + 1]
+                n = rows - 1
+            }
+            L[++n] = line
+        }
+        close(state)
+        cur = prefix
+        word = ""
+    }
+    {
+        process_line($0)
+        flush_word()
+        if (cur != "") { add_line(cur); cur = "" }
+    }
+    END {
+        flush_word()
+        if (cur != "") { add_line(cur); cur = "" }
+        for (r = 1; r <= rows; r++) {
+            text = (r <= n) ? L[r] : ""
+            if (length(text) > mw) text = substr(text, 1, mw)
+            printf "\033[%d;%dH\033[0m%s", top + r - 1, mx, text
+            for (i = length(text); i < mw; i++) printf " "
+        }
+        printf "\033[0m"
+        printf "" > state
+        for (r = 1; r <= n; r++) print L[r] > state
+        close(state)
+    }' "$textfile"
+}
+
+# --- Streaming parser / renderer ------------------------------------------
+
 stream_response() {
+    tui_flag=0
+    [ "$TUI_MODE" = tui ] && tui_flag=1
     wget -q -T "$TIMEOUT" -O - \
         --header='Content-Type: application/json' \
         --header="x-opencode-session: $SESSION" \
         --post-file="$REQ" \
-        "$STREAM_URL" | busybox awk -v out="$RAW" '
+        "$STREAM_URL" | busybox awk \
+        -v out="$RAW" \
+        -v tui="$tui_flag" \
+        -v state="$MAIN_STATE" \
+        -v top="$BODY_TOP" \
+        -v rows="$PANE_ROWS" \
+        -v mx="$MAIN_X" \
+        -v mw="$MAIN_W" \
+        -v prefix="oc>" '
     function hv(h,   c, v, i) {
         v = 0
         h = tolower(h)
@@ -180,7 +432,7 @@ stream_response() {
         if (p == 0) return ""
         return extract_raw(s, p + length(pat))
     }
-    function decode(s,   i, n, c, o, cp, raw) {
+    function decode(s,   i, n, c, o, cp) {
         n = length(s)
         o = ""
         for (i = 1; i <= n; i++) {
@@ -216,12 +468,86 @@ stream_response() {
         }
         return o
     }
+    function add_line(s) {
+        if (n >= rows) {
+            for (j = 1; j < rows; j++) L[j] = L[j + 1]
+            n = rows - 1
+        }
+        L[++n] = s
+    }
+    function flush_word(   w) {
+        if (word == "") return
+        w = word
+        if (length(w) > mw) {
+            while (length(w) > mw) {
+                if (cur != "") { add_line(cur); cur = "" }
+                add_line(substr(w, 1, mw))
+                w = substr(w, mw + 1)
+            }
+            if (w == "") { word = ""; return }
+        }
+        if (cur == "") cur = w
+        else if (length(cur) + 1 + length(w) <= mw) cur = cur " " w
+        else { add_line(cur); cur = w }
+        word = ""
+    }
+    function feed(s,   i, len, c) {
+        len = length(s)
+        for (i = 1; i <= len; i++) {
+            c = substr(s, i, 1)
+            if (c == " " || c == "\t" || c == "\r") {
+                flush_word()
+            } else if (c == "\n") {
+                flush_word()
+                if (cur != "") { add_line(cur); cur = "" }
+            } else {
+                word = word c
+            }
+        }
+    }
+    function draw(   total, start, r, idx, text, p) {
+        total = n + (cur != "" ? 1 : 0)
+        start = total > rows ? total - rows + 1 : 1
+        for (r = 1; r <= rows; r++) {
+            idx = start + r - 1
+            if (idx <= n) text = L[idx]
+            else if (idx == n + 1 && cur != "") text = cur
+            else text = ""
+            if (length(text) > mw) text = substr(text, 1, mw)
+            printf "\033[%d;%dH\033[0m%s", top + r - 1, mx, text
+            for (p = length(text); p < mw; p++) printf " "
+        }
+        printf "\033[0m"
+    }
+    BEGIN {
+        if (tui) {
+            n = 0
+            while ((getline line < state) > 0) {
+                if (n >= rows) {
+                    for (j = 1; j < rows; j++) L[j] = L[j + 1]
+                    n = rows - 1
+                }
+                L[++n] = line
+            }
+            close(state)
+            cur = prefix
+            word = ""
+            draw()
+            fflush()
+        }
+    }
     {
         type = field($0, "type")
         if (type == "delta") {
             text = decode(field($0, "text"))
-            printf "%s", text
-            fflush()
+            if (tui) {
+                feed(text)
+                draw()
+                fflush()
+            } else {
+                printf "%s", text
+                fflush()
+            }
         } else if (type == "complete") {
             content = field($0, "content")
             printf "%s", content > out
@@ -229,23 +555,64 @@ stream_response() {
             done = 1
         } else if (type == "error") {
             message = decode(field($0, "message"))
-            printf "\noc: stream error: %s\n", message > "/dev/stderr"
             failed = 1
+            if (!tui) {
+                printf "\noc: stream error: %s\n", message > "/dev/stderr"
+            }
         }
     }
     END {
+        if (tui) {
+            flush_word()
+            if (cur != "") { add_line(cur); cur = "" }
+            draw()
+            fflush()
+            printf "" > state
+            for (r = 1; r <= n; r++) print L[r] > state
+            close(state)
+        }
         if (!done || failed) exit 1
     }'
 }
 
-printf 'oc chat — model=%s session=%s transport=%s\n' "$MODEL" "$SESSION" "$TRANSPORT"
-printf 'Commands: /clear (reset history), /quit (or Ctrl-D) to exit.\n'
+cleanup() {
+    tui_exit
+    rm -f "$HIST" "$REQ" "$RESP" "$RAW" "$MAIN_STATE" "$TEXT"
+}
+trap cleanup EXIT HUP INT TERM
+
+if tui_init; then
+    tui_enter
+    tui_draw_frame
+    : > "$MAIN_STATE"
+    tui_clear_main
+    tui_draw_sidebar
+    tui_draw_footer
+else
+    TUI_MODE=plain
+    printf 'oc chat — model=%s session=%s transport=%s\n' "$MODEL" "$SESSION" "$TRANSPORT"
+    printf 'Commands: /clear (reset history), /quit (or Ctrl-D) to exit.\n'
+fi
 
 while :; do
-    printf 'you> '
+    if [ "$TUI_MODE" = tui ]; then
+        tui_draw_sidebar
+        tui_draw_footer
+        tui_draw_prompt
+    else
+        printf 'you> '
+    fi
+
     if ! IFS= read -r line; then
-        printf '\n'
+        if [ "$TUI_MODE" = plain ]; then printf '\n'; fi
         break
+    fi
+
+    if [ "$TUI_MODE" = tui ]; then
+        tui_move "$DOCK_ROW" 1
+        printf '\033[2K'
+        tui_move "$FOOTER_ROW" 1
+        printf '\033[2K'
     fi
 
     case "$line" in
@@ -257,11 +624,23 @@ while :; do
             ;;
         /clear)
             : > "$HIST"
-            printf 'history cleared\n'
+            TURNS=0
+            STATUS=idle
+            if [ "$TUI_MODE" = tui ]; then
+                : > "$MAIN_STATE"
+                tui_clear_main
+            else
+                printf 'history cleared\n'
+            fi
             continue
             ;;
         /help)
-            printf 'Type a message and press Enter. /clear resets history, /quit exits.\n'
+            if [ "$TUI_MODE" = tui ]; then
+                printf '%s' 'Type a message and press Enter. /clear resets history, /quit exits.' > "$TEXT"
+                tui_add_main_file "help" "$TEXT"
+            else
+                printf 'Type a message and press Enter. /clear resets history, /quit exits.\n'
+            fi
             continue
             ;;
     esac
@@ -269,17 +648,41 @@ while :; do
     raw_user=$(json_escape "$line")
     build_request "$raw_user"
 
-    printf 'waiting...\n'
+    if [ "$TUI_MODE" = tui ]; then
+        STATUS=waiting
+        FOOTER_MSG=
+        tui_draw_sidebar
+        tui_draw_footer
+        printf '%s' "$line" > "$TEXT"
+        tui_add_main_file "you>" "$TEXT"
+    else
+        printf 'waiting...\n'
+    fi
+
     case "$TRANSPORT" in
         stream|sse|wss)
             : > "$RAW"
-            printf 'oc> '
-            stream_response
-            rc=$?
-            printf '\n'
-            if [ "$rc" -ne 0 ]; then
-                printf 'stream request failed (wget/stream exit %s)\n' "$rc" >&2
-                continue
+            if [ "$TUI_MODE" = tui ]; then
+                STATUS=streaming
+                tui_draw_sidebar
+                tui_draw_footer
+                stream_response
+                rc=$?
+                if [ "$rc" -ne 0 ]; then
+                    STATUS=error
+                    printf 'stream request failed (exit %s)' "$rc" > "$TEXT"
+                    tui_add_main_file "error" "$TEXT"
+                    continue
+                fi
+            else
+                printf 'oc> '
+                stream_response
+                rc=$?
+                printf '\n'
+                if [ "$rc" -ne 0 ]; then
+                    printf 'stream request failed (wget/stream exit %s)\n' "$rc" >&2
+                    continue
+                fi
             fi
             raw_assistant=$(cat "$RAW")
             ;;
@@ -291,29 +694,49 @@ while :; do
                 "$RELAY_URL"
             rc=$?
             if [ "$rc" -ne 0 ]; then
-                printf 'request failed (wget exit %s)\n' "$rc" >&2
-                if [ -s "$RESP" ]; then
-                    printf 'response: '
+                if [ "$TUI_MODE" = tui ]; then
+                    STATUS=error
+                    printf 'request failed (wget exit %s)' "$rc" > "$TEXT"
+                    tui_add_main_file "error" "$TEXT"
+                else
+                    printf 'request failed (wget exit %s)\n' "$rc" >&2
+                    if [ -s "$RESP" ]; then
+                        printf 'response: '
+                        cat "$RESP" >&2
+                        printf '\n' >&2
+                    fi
+                fi
+                continue
+            fi
+
+            if ! raw_assistant=$(extract_content "$RESP"); then
+                if [ "$TUI_MODE" = tui ]; then
+                    STATUS=error
+                    printf 'could not parse response' > "$TEXT"
+                    tui_add_main_file "error" "$TEXT"
+                else
+                    printf 'could not parse response:\n' >&2
                     cat "$RESP" >&2
                     printf '\n' >&2
                 fi
                 continue
             fi
 
-            raw_assistant=$(extract_content "$RESP") || {
-                printf 'could not parse response:\n' >&2
-                cat "$RESP" >&2
-                printf '\n' >&2
-                continue
-            }
-
-            printf 'oc> '
-            printf '%s' "$raw_assistant" > "$RAW"
-            json_unescape "$RAW"
-            printf '\n'
+            if [ "$TUI_MODE" = tui ]; then
+                printf '%s' "$raw_assistant" > "$RAW"
+                json_unescape "$RAW" > "$TEXT"
+                tui_add_main_file "oc>" "$TEXT"
+            else
+                printf 'oc> '
+                printf '%s' "$raw_assistant" > "$RAW"
+                json_unescape "$RAW"
+                printf '\n'
+            fi
             ;;
     esac
 
     printf '{"role":"user","content":"%s"}\n' "$raw_user" >> "$HIST"
     printf '{"role":"assistant","content":"%s"}\n' "$raw_assistant" >> "$HIST"
+    TURNS=$((TURNS + 1))
+    STATUS=idle
 done

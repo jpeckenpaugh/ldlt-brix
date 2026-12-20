@@ -91,9 +91,12 @@ configures `eth0` as `10.0.2.15/24` with gateway `10.0.2.2`, fetches
 client streams responses as they arrive via the relay's
 `/relay/stream/go/openai/v1/chat/completions` endpoint by default
 (`OPENCODE_TRANSPORT=stream`); use `OPENCODE_TRANSPORT=http make opencode-boot`
-for the original one-shot HTTP behavior. The API key stays in the gitignored
-host `.env` and is added by the relay; it is never sent to the guest or
-committed. The manual guest commands remain available as a fallback:
+for the original one-shot HTTP behavior. `opencode-boot` launches the guest
+`oc.sh` in its basic ANSI TUI by default: main pane on the left, sidebar on the
+right, and a bottom input dock (`OPENCODE_UI=plain` restores the linear output).
+The API key stays in the gitignored host `.env` and is added by the relay; it
+is never sent to the guest or committed. The manual guest commands remain
+available as a fallback:
 
 ```sh
 ifconfig eth0 10.0.2.15 netmask 255.255.255.0 up
