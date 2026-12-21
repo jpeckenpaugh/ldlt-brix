@@ -109,8 +109,10 @@ running and use:
 make opencode-wasm-serve      # builds the wasm console and serves it locally
 ```
 
-Then open <http://localhost:8080/linux/?opencode=1>. The page boots the generic
-3.19 BusyBox initramfs, installs the virtio-net NIC with a browser fetch-backed
+Then open <http://localhost:8080/linux/?opencode=1>. Add
+`&variant=alpine` to run the same `oc.sh` session on the Alpine rootfs instead
+of the generic BusyBox initramfs. By default the page boots the generic 3.19
+BusyBox initramfs, installs the virtio-net NIC with a browser fetch-backed
 user-mode network (`web/linux/net.js`), proxies the relay through the local dev
 server, configures `eth0`, and automatically downloads and starts `oc.sh`.
 Append `&ocui=plain` for linear output instead of the TUI; override the port
