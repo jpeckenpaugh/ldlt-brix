@@ -2,8 +2,9 @@
 // Local dev server for the browser oc.sh console.
 //
 // Serves the ldlt-arm web/linux page (with a same-origin proxy for /relay/*,
-// /oc.sh, and /health) so the guest's virtual 10.0.2.2:8765 requests can be
-// backed by the host OpenCode relay without opening it to cross-origin pages.
+// /alpine/*, /oc.sh, and /health) so the guest's virtual 10.0.2.2:8765
+// requests can be backed by the host OpenCode relay without opening it to
+// cross-origin pages.
 
 import http from "node:http";
 import { createReadStream, existsSync, statSync } from "node:fs";
@@ -72,7 +73,9 @@ const server = http.createServer((req, res) => {
   if (
     url.pathname === "/oc.sh" ||
     url.pathname === "/health" ||
-    url.pathname.startsWith("/relay/")
+    url.pathname.startsWith("/relay/") ||
+    url.pathname === "/alpine" ||
+    url.pathname.startsWith("/alpine/")
   ) {
     proxyRelay(req, res);
     return;
@@ -136,5 +139,5 @@ server.listen(port, "127.0.0.1", () => {
   console.log(`OpenCode browser console: http://localhost:${port}/linux/?opencode=1`);
   console.log(`  linear output: http://localhost:${port}/linux/?opencode=1&ocui=plain`);
   console.log(`  serving ${webDir}`);
-  console.log(`  proxying /relay/*, /oc.sh, /health -> ${relay.origin}`);
+  console.log(`  proxying /relay/*, /alpine/*, /oc.sh, /health -> ${relay.origin}`);
 });

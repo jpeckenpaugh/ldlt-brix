@@ -117,6 +117,13 @@ Append `&ocui=plain` for linear output instead of the TUI; override the port
 with `OPENCODE_WASM_PORT=9000`. Browser snapshots are disabled in this test
 mode because the in-memory network state is not part of a VM snapshot.
 
+The same relay also exposes an `/alpine/*` GET/HEAD mirror proxy
+(`OPENCODE_ALPINE_MIRROR`, default `https://dl-cdn.alpinelinux.org/alpine`),
+and `opencode-wasm-serve.mjs` forwards it alongside `/relay/*`, `/oc.sh`, and
+`/health`. That powers the browser Alpine variant at
+<http://localhost:8080/linux/?kernel=3.19&variant=alpine>, where guest `apk`
+repositories point at `http://10.0.2.2:8765/alpine/v3.19/...`.
+
 The manual guest commands remain available as a fallback:
 
 ```sh

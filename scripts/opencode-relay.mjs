@@ -8,6 +8,8 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { pipeline } from "node:stream/promises";
 import { fileURLToPath } from "node:url";
 
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
@@ -34,6 +36,14 @@ const UPSTREAM_STREAM = {
   "/relay/stream/openai/v1/chat/completions":
     "https://opencode.ai/inference/openai/v1/chat/completions",
 };
+
+// Guest APK requests under /alpine/* are proxied to the Alpine mirror so the
+// Linux appliance needs only the virtual gateway (10.0.2.2:8765), no guest DNS
+// or TLS. Override the mirror root with OPENCODE_ALPINE_MIRROR if needed.
+const ALPINE_MIRROR = (
+  process.env.OPENCODE_ALPINE_MIRROR ||
+  "https://dl-cdn.alpinelinux.org/alpine"
+).replace(/\/+$/, "");
 
 function loadDotEnv(file) {
   let raw;
@@ -110,6 +120,88 @@ function readBody(req, limit = 4 * 1024 * 1024) {
     req.on("end", () => resolve(Buffer.concat(chunks).toString("utf8")));
     req.on("error", reject);
   });
+}
+
+async function relayAlpine(req, res, url) {
+  const suffix = url.pathname.slice("/alpine".length) || "/";
+  const target = `${ALPINE_MIRROR}${suffix}${url.search}`;
+  const started = Date.now();
+  console.log(`[alpine] ${req.method} ${target}`);
+
+  const controller = new AbortController();
+  res.on("close", () => {
+    if (!res.writableEnded) controller.abort();
+  });
+
+  try {
+    const upstream = await fetch(target, {
+      method: req.method,
+      headers: {
+        "Accept": req.headers.accept || "*/*",
+        // Keep bytes/length identical for tarballs and indexes.
+        "Accept-Encoding": "identity",
+        "User-Agent": "lodolite-alpine-proxy/1.0",
+      },
+      redirect: "follow",
+      signal: controller.signal,
+    });
+
+    const headers = baseHeaders();
+    for (const name of [
+      "content-type",
+      "content-length",
+      "cache-control",
+      "last-modified",
+      "etag",
+      "expires",
+    ]) {
+      const value = upstream.headers.get(name);
+      if (value !== null) headers[name] = value;
+    }
+    if (!headers["content-type"]) {
+      headers["content-type"] = "application/octet-stream";
+    }
+
+    res.writeHead(upstream.status, headers);
+    if (
+      req.method === "HEAD" ||
+      !upstream.body ||
+      upstream.status === 204 ||
+      upstream.status === 304
+    ) {
+      res.end();
+    } else {
+      await pipeline(Readable.fromWeb(upstream.body), res);
+    }
+    console.log(
+      `[alpine] ${req.method} ${target} status=${upstream.status} ` +
+        `bytes=${headers["content-length"] || "stream"} ms=${Date.now() - started}`,
+    );
+  } catch (err) {
+    if (controller.signal.aborted) {
+      console.log(
+        `[alpine] ${req.method} ${target} client disconnected ms=${Date.now() - started}`,
+      );
+      return;
+    }
+    console.error(`[alpine] upstream error for ${target}:`, err);
+    if (!res.headersSent) {
+      const text = JSON.stringify({
+        error: "alpine_upstream_error",
+        message: String((err && err.message) || err),
+      });
+      res.writeHead(
+        502,
+        baseHeaders({
+          "Content-Type": "application/json",
+          "Content-Length": String(Buffer.byteLength(text)),
+        }),
+      );
+      res.end(text);
+    } else if (!res.writableEnded) {
+      res.destroy(err);
+    }
+  }
 }
 
 async function relayPost(req, res, targetUrl) {
@@ -428,6 +520,27 @@ const server = http.createServer(async (req, res) => {
     return;
   }
 
+  if (url.pathname === "/alpine" || url.pathname.startsWith("/alpine/")) {
+    if (req.method !== "GET" && req.method !== "HEAD") {
+      const text = JSON.stringify({
+        error: "method_not_allowed",
+        allow: ["GET", "HEAD"],
+      });
+      res.writeHead(
+        405,
+        baseHeaders({
+          "Allow": "GET, HEAD",
+          "Content-Type": "application/json",
+          "Content-Length": String(Buffer.byteLength(text)),
+        }),
+      );
+      res.end(text);
+      return;
+    }
+    await relayAlpine(req, res, url);
+    return;
+  }
+
   if (req.method === "POST" && UPSTREAM_HTTP[url.pathname]) {
     await relayPost(req, res, UPSTREAM_HTTP[url.pathname]);
     return;
@@ -452,6 +565,7 @@ const server = http.createServer(async (req, res) => {
 server.listen(PORT, HOST, () => {
   console.log(`OpenCode relay listening at http://${HOST}:${PORT}/`);
   console.log(`  oc.sh: http://${HOST}:${PORT}/oc.sh`);
+  console.log(`  alpine mirror: http://${HOST}:${PORT}/alpine/ -> ${ALPINE_MIRROR}/`);
   console.log(`  chat:  http://${HOST}:${PORT}/relay/go/openai/v1/chat/completions`);
   console.log(
     `  stream: http://${HOST}:${PORT}/relay/stream/go/openai/v1/chat/completions`,
