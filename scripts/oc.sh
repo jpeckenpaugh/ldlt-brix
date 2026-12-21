@@ -37,7 +37,7 @@ STREAM_URL="${OC_STREAM_URL:-http://10.0.2.2:8765/relay/stream/go/openai/v1/chat
 SESSION="${OC_SESSION:-appliance-1}"
 TIMEOUT="${OC_TIMEOUT:-900}"
 
-SYSTEM_PROMPT="You are a coding agent inside a disposable BusyBox 1.38.0 Linux appliance (POSIX ash, not bash). You have full root shell access and are trusted. The workspace is $WORKDIR. To use a tool, reply ONLY with a single fenced json block containing one JSON object: {\"tool\":\"write_file\",\"path\":\"file\",\"content\":\"...\"} to write a file (path relative to workspace unless absolute), {\"tool\":\"read_file\",\"path\":\"file\"} to read a file, {\"tool\":\"list_dir\",\"path\":\".\"} to list a directory, or {\"tool\":\"shell\",\"command\":\"sh -n file.sh\"} to run a shell command in the workspace (stdout and stderr are returned). When you are finished, reply with your final answer as plain text without a tool block. Use BusyBox applets and sh (not bash). Use shell to verify your work, for example sh -n script.sh and piped test input. Keep tool commands and output concise."
+SYSTEM_PROMPT="You are a coding agent inside a disposable BusyBox 1.38.0 Linux appliance (POSIX ash, not bash). You have full root shell access and are trusted. The workspace is $WORKDIR. To call tools, reply ONLY with one or more JSON objects, each on its own line and nothing else: {\"tool\":\"write_file\",\"path\":\"file\",\"content\":\"...\"} writes a file (path relative to workspace unless absolute), {\"tool\":\"read_file\",\"path\":\"file\"} reads a file, {\"tool\":\"list_dir\",\"path\":\".\"} lists a directory, and {\"tool\":\"shell\",\"command\":\"sh -n file.sh\"} runs a shell command in the workspace (stdout and stderr are returned). Never use XML/DSML tags or markdown code fences for tool calls. Tool objects in one reply are executed in order. When you are finished, reply with your final answer as plain text with no tool JSON object. Use BusyBox applets and sh (not bash). Use shell to verify your work, for example sh -n script.sh and piped test input. Keep tool commands and output concise."
 
 TMP=${TMPDIR:-/tmp}
 HIST=$(mktemp "$TMP/oc-history.XXXXXX") || exit 1
@@ -46,7 +46,7 @@ RESP=$(mktemp "$TMP/oc-response.XXXXXX") || exit 1
 RAW=$(mktemp "$TMP/oc-raw.XXXXXX") || exit 1
 MAIN_STATE=$(mktemp "$TMP/oc-main.XXXXXX") || exit 1
 TEXT=$(mktemp "$TMP/oc-text.XXXXXX") || exit 1
-TOOL_JSON=$(mktemp "$TMP/oc-tool.XXXXXX") || exit 1
+TOOLS_DIR=$(mktemp -d "$TMP/oc-tools.XXXXXX") || exit 1
 TOOL_OUT=$(mktemp "$TMP/oc-tool-out.XXXXXX") || exit 1
 TOOL_RES=$(mktemp "$TMP/oc-tool-res.XXXXXX") || exit 1
 TOOL_RESULT=$(mktemp "$TMP/oc-tool-result.XXXXXX") || exit 1
@@ -730,21 +730,172 @@ agent_json_get() {
     }'
 }
 
-agent_extract_json() {
-    busybox awk -v file="$1" '
-    BEGIN {
+agent_extract_tools() {
+    textfile=$1
+    outdir=$2
+    rm -f "$outdir"/tool.*.json 2>/dev/null || true
+    busybox awk -v file="$textfile" -v dir="$outdir" '
+    function read_all(f,   s, line) {
         s = ""
-        while ((getline line < file) > 0) s = s line "\n"
-        close(file)
-        p = index(s, "{")
-        if (p == 0) exit 1
-        q = 0
-        for (i = length(s); i >= 1; i--) {
-            if (substr(s, i, 1) == "}") { q = i; break }
+        while ((getline line < f) > 0) s = s line "\n"
+        close(f)
+        return s
+    }
+    function attr(tag, key,   p, rest, q) {
+        p = index(tag, key "=\"")
+        if (p == 0) return ""
+        rest = substr(tag, p + length(key) + 2)
+        q = index(rest, "\"")
+        if (q == 0) return ""
+        return substr(rest, 1, q - 1)
+    }
+    function esc(s,   i, n, c, o) {
+        n = length(s)
+        o = ""
+        for (i = 1; i <= n; i++) {
+            c = substr(s, i, 1)
+            if (c == "\\") o = o "\\\\"
+            else if (c == "\"") o = o "\\\""
+            else if (c == "\n") o = o "\\n"
+            else if (c == "\r") o = o "\\r"
+            else if (c == "\t") o = o "\\t"
+            else o = o c
         }
-        if (q < p) exit 1
-        printf "%s", substr(s, p, q - p + 1)
-    }' > "$TOOL_JSON"
+        return o
+    }
+    function has_dsml_invoke(s,   i, n, q, r, tag) {
+        n = length(s)
+        i = 1
+        while (i <= n) {
+            q = index(substr(s, i), "<")
+            if (q == 0) return 0
+            q = i + q - 1
+            r = index(substr(s, q), ">")
+            if (r == 0) return 0
+            r = q + r - 1
+            tag = substr(s, q, r - q + 1)
+            if (substr(tag, 1, 2) != "</" && index(tag, "DSML") > 0 && tag ~ /invoke/) return 1
+            i = r + 1
+        }
+        return 0
+    }
+    function flush_invoke(   f) {
+        if (cur_tool == "") return
+        count++
+        f = dir "/tool." count ".json"
+        printf "{\"tool\":\"%s\"", esc(cur_tool) > f
+        if (seen_path) printf ",\"path\":\"%s\"", esc(val_path) > f
+        if (seen_content) printf ",\"content\":\"%s\"", esc(val_content) > f
+        if (seen_command) printf ",\"command\":\"%s\"", esc(val_command) > f
+        printf "}" > f
+        close(f)
+        cur_tool = ""
+        seen_path = 0
+        seen_content = 0
+        seen_command = 0
+    }
+    function parse_dsml(s,   i, n, q, r, tag, field, val_start, j, cq, cr, ctag, content, closed) {
+        n = length(s)
+        i = 1
+        cur_tool = ""
+        while (i <= n) {
+            q = index(substr(s, i), "<")
+            if (q == 0) break
+            q = i + q - 1
+            r = index(substr(s, q), ">")
+            if (r == 0) break
+            r = q + r - 1
+            tag = substr(s, q, r - q + 1)
+            i = r + 1
+            if (index(tag, "DSML") == 0) continue
+            if (substr(tag, 1, 2) == "</") {
+                if (tag ~ /invoke/) flush_invoke()
+                continue
+            }
+            if (tag ~ /invoke/) {
+                cur_tool = attr(tag, "name")
+                seen_path = 0
+                seen_content = 0
+                seen_command = 0
+                continue
+            }
+            if (tag ~ /parameter/) {
+                field = attr(tag, "name")
+                if (field == "" || cur_tool == "") continue
+                val_start = i
+                j = i
+                closed = 0
+                while (j <= n) {
+                    cq = index(substr(s, j), "<")
+                    if (cq == 0) break
+                    cq = j + cq - 1
+                    if (substr(s, cq, 2) == "</") {
+                        cr = index(substr(s, cq), ">")
+                        if (cr == 0) break
+                        cr = cq + cr - 1
+                        ctag = substr(s, cq, cr - cq + 1)
+                        if (index(ctag, "DSML") > 0 && ctag ~ /parameter/) {
+                            closed = 1
+                            content = substr(s, val_start, cq - val_start)
+                            i = cr + 1
+                            break
+                        }
+                    }
+                    j = cq + 1
+                }
+                if (!closed) break
+                if (field == "path") { val_path = content; seen_path = 1 }
+                else if (field == "content") { val_content = content; seen_content = 1 }
+                else if (field == "command") { val_command = content; seen_command = 1 }
+            }
+        }
+        flush_invoke()
+    }
+    function parse_json(s,   i, n, c, start, depth, instr, escflag, j, obj, f) {
+        n = length(s)
+        i = 1
+        while (i <= n) {
+            c = substr(s, i, 1)
+            if (c != "{") { i++; continue }
+            start = i
+            depth = 0
+            instr = 0
+            escflag = 0
+            j = i
+            while (j <= n) {
+                c = substr(s, j, 1)
+                if (instr) {
+                    if (escflag) escflag = 0
+                    else if (c == "\\") escflag = 1
+                    else if (c == "\"") instr = 0
+                } else {
+                    if (c == "\"") instr = 1
+                    else if (c == "{") depth++
+                    else if (c == "}") {
+                        depth--
+                        if (depth == 0) break
+                    }
+                }
+                j++
+            }
+            if (j > n || depth != 0) break
+            obj = substr(s, start, j - start + 1)
+            if (obj ~ /"tool"[ \t\r\n]*:[ \t\r\n]*"/) {
+                count++
+                f = dir "/tool." count ".json"
+                printf "%s", obj > f
+                close(f)
+            }
+            i = j + 1
+        }
+    }
+    BEGIN {
+        s = read_all(file)
+        count = 0
+        if (has_dsml_invoke(s)) parse_dsml(s)
+        else parse_json(s)
+        print count
+    }'
 }
 
 agent_show_file() {
@@ -875,7 +1026,8 @@ fetch_agent_response() {
 cleanup() {
     tui_exit
     rm -f "$HIST" "$REQ" "$RESP" "$RAW" "$MAIN_STATE" "$TEXT" \
-          "$TOOL_JSON" "$TOOL_OUT" "$TOOL_RES" "$TOOL_RESULT"
+          "$TOOL_OUT" "$TOOL_RES" "$TOOL_RESULT"
+    rm -rf "$TOOLS_DIR"
 }
 trap cleanup EXIT HUP INT TERM
 
@@ -1010,59 +1162,63 @@ while :; do
 
             printf '%s' "$raw_assistant" > "$RAW"
             json_unescape "$RAW" > "$TEXT"
-            if agent_extract_json "$TEXT"; then
-                TOOL_NAME=$(agent_json_get "$TOOL_JSON" tool)
-            else
-                TOOL_NAME=
+            TOOL_COUNT=$(agent_extract_tools "$TEXT" "$TOOLS_DIR")
+
+            if [ "${TOOL_COUNT:-0}" -eq 0 ]; then
+                if [ "$TUI_MODE" = tui ]; then
+                    tui_add_main_file "oc>" "$TEXT"
+                else
+                    printf 'oc> '
+                    cat "$TEXT"
+                    printf '\n'
+                fi
+                printf '{"role":"assistant","content":"%s"}\n' "$raw_assistant" >> "$HIST"
+                break
             fi
 
-            case "$TOOL_NAME" in
-                write_file|read_file|list_dir|shell)
-                    printf '{"role":"assistant","content":"%s"}\n' "$raw_assistant" >> "$HIST"
-                    STATUS="tool:$TOOL_NAME"
-                    if [ "$TUI_MODE" = tui ]; then
-                        FOOTER_MSG="tool: $TOOL_NAME"
-                        tui_draw_sidebar
-                        tui_draw_footer
-                    fi
-                    agent_run_tool
-                    agent_append_result_history
-                    FOOTER_MSG=
-                    continue
-                    ;;
-                final)
-                    final_text=$(agent_json_get "$TOOL_JSON" content)
-                    printf '%s' "$final_text" > "$TEXT"
-                    if [ "$TUI_MODE" = tui ]; then
-                        tui_add_main_file "oc>" "$TEXT"
-                    else
-                        printf 'oc> '
-                        cat "$TEXT"
-                        printf '\n'
-                    fi
-                    final_esc=$(json_escape "$final_text")
-                    printf '{"role":"assistant","content":"%s"}\n' "$final_esc" >> "$HIST"
-                    break
-                    ;;
-                '')
-                    if [ "$TUI_MODE" = tui ]; then
-                        tui_add_main_file "oc>" "$TEXT"
-                    else
-                        printf 'oc> '
-                        cat "$TEXT"
-                        printf '\n'
-                    fi
-                    printf '{"role":"assistant","content":"%s"}\n' "$raw_assistant" >> "$HIST"
-                    break
-                    ;;
-                *)
-                    printf '{"role":"assistant","content":"%s"}\n' "$raw_assistant" >> "$HIST"
-                    printf 'Unknown tool: %s\n' "$TOOL_NAME" > "$TOOL_RESULT"
-                    agent_show_file "error>" "$TOOL_RESULT"
-                    agent_append_result_history
-                    continue
-                    ;;
-            esac
+            printf '{"role":"assistant","content":"%s"}\n' "$raw_assistant" >> "$HIST"
+            AGENT_FINAL=0
+            tool_idx=1
+            while [ "$tool_idx" -le "$TOOL_COUNT" ]; do
+                TOOL_JSON="$TOOLS_DIR/tool.$tool_idx.json"
+                TOOL_NAME=$(agent_json_get "$TOOL_JSON" tool)
+                case "$TOOL_NAME" in
+                    write_file|read_file|list_dir|shell)
+                        STATUS="tool:$TOOL_NAME"
+                        if [ "$TUI_MODE" = tui ]; then
+                            FOOTER_MSG="tool: $TOOL_NAME"
+                            tui_draw_sidebar
+                            tui_draw_footer
+                        fi
+                        agent_run_tool
+                        agent_append_result_history
+                        FOOTER_MSG=
+                        ;;
+                    final)
+                        final_text=$(agent_json_get "$TOOL_JSON" content)
+                        printf '%s' "$final_text" > "$TEXT"
+                        if [ "$TUI_MODE" = tui ]; then
+                            tui_add_main_file "oc>" "$TEXT"
+                        else
+                            printf 'oc> '
+                            cat "$TEXT"
+                            printf '\n'
+                        fi
+                        AGENT_FINAL=1
+                        break
+                        ;;
+                    *)
+                        printf 'Unknown tool: %s\n' "$TOOL_NAME" > "$TOOL_RESULT"
+                        agent_show_file "error>" "$TOOL_RESULT"
+                        agent_append_result_history
+                        ;;
+                esac
+                tool_idx=$((tool_idx + 1))
+            done
+            if [ "$AGENT_FINAL" = 1 ]; then
+                break
+            fi
+            continue
         done
         TURNS=$((TURNS + 1))
         STATUS=idle
